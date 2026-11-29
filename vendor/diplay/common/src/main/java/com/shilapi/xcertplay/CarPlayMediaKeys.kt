@@ -37,6 +37,9 @@ import kotlin.math.roundToInt
  * DiPlay. Keys go to the iPhone as CarPlay media HID presses ([CarPlayMediaButton]).
  */
 internal object CarPlayMediaKeys {
+    /** One sink's lifetime; a late audio/close callback cannot affect its replacement. */
+    class AudioSource
+
     private const val TAG = "DiPlay-MediaKeys"
     private const val ACTIONS = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
         PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
@@ -56,7 +59,9 @@ internal object CarPlayMediaKeys {
     private var initialAlbumRecovery = InitialAlbumRecovery()
     private var initialAlbumRetry: Runnable? = null
     private var controller: CarPlayController? = null
+    private var audioSource: AudioSource? = null
     private var session: MediaSession? = null
+    private var mediaFocusStarted = false
     private var focusRequest: AudioFocusRequestCompat? = null
     private var focusOwner: Any? = null
     private var focusEventRevision = 0L
@@ -72,13 +77,14 @@ internal object CarPlayMediaKeys {
     private var placeholder: Bitmap? = null
 
     @Synchronized
-    fun attach(context: Context, next: CarPlayController) {
-        if (controller !== next) {
+    fun attach(context: Context, next: CarPlayController, source: AudioSource) {
+        if (controller !== next || audioSource !== source) {
             releaseLocked()
             artworkOwner = artworkQueue.newSession()
         }
         appContext = context.applicationContext
         controller = next
+        audioSource = source
         GeelyWheelKeys.start(context)
         com.shilapi.xcertplay.media.AmbientMusicController.claimPlaybackOwner(next)
         next.playbackListener = { playing ->
@@ -105,9 +111,24 @@ internal object CarPlayMediaKeys {
         releaseLocked()
     }
 
-    /** Called when CarPlay music starts or stops; may run on any thread. */
-    fun onMediaAudioChanged(active: Boolean) {
-        mainHandler.post { synchronized(this) { updateLocked(active) } }
+    /** Register paused controls when projection connects, before the first music track starts. */
+    fun onSessionActive(expected: CarPlayController) {
+        mainHandler.post {
+            synchronized(this) {
+                if (controller !== expected) return@synchronized
+                appContext?.let(::startSessionLocked)
+                publishPlaybackStateLocked()
+            }
+        }
+    }
+
+    /** Called when this sink's CarPlay music starts or stops; may run on any thread. */
+    fun onMediaAudioChanged(source: AudioSource, active: Boolean) {
+        mainHandler.post {
+            synchronized(this) {
+                if (audioSource === source) updateLocked(active)
+            }
+        }
     }
 
     /** The iPhone started or stopped playing; may run on any thread. */
@@ -288,12 +309,27 @@ internal object CarPlayMediaKeys {
         val context = appContext ?: return
         if (controller == null) return
         mediaAudioActive = active
-        if (active && session == null) start(context) else if (active) regainFocusLocked()
+        if (active) {
+            startSessionLocked(context)
+            if (!mediaFocusStarted) startFocusLocked(context) else regainFocusLocked()
+        }
         publishPlaybackStateLocked()
     }
 
-    private fun start(context: Context) {
+    private fun startSessionLocked(context: Context) {
+        if (session != null) return
+        session = MediaSession(context, CarPlayHostIntegration.mediaSessionTag).apply { // CarLink
+            setCallback(callback, mainHandler)
+            setMetadata(androidMetadata(nowPlaying, shownArtworkLocked()))
+            isActive = true
+        }
+        Log.i(TAG, "media key session active")
+        WheelKeyLog.note("media key session active")
+    }
+
+    private fun startFocusLocked(context: Context) {
         val expectedController = controller ?: return
+        mediaFocusStarted = true
         val focusDisabled = AirPlayPersistence.loadDisableMediaKeyAudioFocus(context)
         transientFocusInterrupted = false
         val granted = if (focusDisabled) {
@@ -321,11 +357,6 @@ internal object CarPlayMediaKeys {
                 focusHeld = it
                 if (it) forwardGrantedFocusLocked()
             }
-        }
-        session = MediaSession(context, CarPlayHostIntegration.mediaSessionTag).apply { // CarLink
-            setCallback(callback, mainHandler)
-            setMetadata(androidMetadata(nowPlaying, shownArtworkLocked()))
-            isActive = true
         }
         Log.i(TAG, "media keys active focusDisabled=$focusDisabled focusGranted=$granted")
         WheelKeyLog.note("media keys active focusDisabled=$focusDisabled focusGranted=$granted")
@@ -374,6 +405,8 @@ internal object CarPlayMediaKeys {
 
     private fun releaseLocked() {
         focusOwner = null
+        audioSource = null
+        mediaFocusStarted = false
         controller?.let(com.shilapi.xcertplay.media.AmbientMusicController::releasePlaybackOwner)
         artworkOwner = null
         initialAlbumRetry?.let(mainHandler::removeCallbacks)

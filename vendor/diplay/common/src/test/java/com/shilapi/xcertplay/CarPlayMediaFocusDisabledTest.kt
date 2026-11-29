@@ -30,6 +30,7 @@ import org.robolectric.util.ReflectionHelpers
 class CarPlayMediaFocusDisabledTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val controllers = mutableListOf<CarPlayController>()
+    private lateinit var source: CarPlayMediaKeys.AudioSource
 
     @Before fun disableMediaKeyFocus() {
         AirPlayPersistence.saveDisableMediaKeyAudioFocus(app, true)
@@ -53,7 +54,7 @@ class CarPlayMediaFocusDisabledTest {
         val controller = mock(CarPlayController::class.java).also(controllers::add)
         val session = start(controller)
 
-        CarPlayMediaKeys.onMediaAudioChanged(true)
+        CarPlayMediaKeys.onMediaAudioChanged(source, true)
         shadowOf(Looper.getMainLooper()).idle()
 
         assertSame(session, currentSession())
@@ -87,8 +88,9 @@ class CarPlayMediaFocusDisabledTest {
 
     private fun start(controller: CarPlayController): MediaSession {
         `when`(controller.nowPlayingSnapshot()).thenReturn(CarPlayNowPlaying())
-        CarPlayMediaKeys.attach(app, controller)
-        CarPlayMediaKeys.onMediaAudioChanged(true)
+        source = CarPlayMediaKeys.AudioSource()
+        CarPlayMediaKeys.attach(app, controller, source)
+        CarPlayMediaKeys.onMediaAudioChanged(source, true)
         shadowOf(Looper.getMainLooper()).idle()
         assertFocusDisabled()
         return currentSession().also(::assertNotNull)!!

@@ -118,6 +118,15 @@ The regression blocked the old trim path while a codec load was held and passes
 with the nonblocking cache. No blanket startup delay or automatic crash restart
 loop is added. Actual cold connection timing still needs measurement on the unit.
 
+Version 1.3.4 registers Android media-button controls as soon as CarPlay projection
+connects, including reconnects while the iPhone is paused. Audio focus still waits
+for music; USB handshake alone does not claim media keys. A live background session
+can be adopted without replacing its controls. Sink-owned audio notifications reject
+queued or late events from an old connection so they cannot change the replacement's
+playback state. These desktop regressions address concrete registration/ownership
+gaps; the reported intermittent steering-wheel failure still needs verification on
+the Linkswell. No connection delay, periodic focus retry or OEM firmware change is added.
+
 Version 1.3.3 corrects a USB startup regression in 1.3.2. Removing the router's
 Direct Boot eligibility could exclude this app from Android 8.1's saved-default USB
 dispatch while the user was still locked. The saved default itself is not erased.
@@ -301,3 +310,28 @@ CarPlay is Apple's trademark. This project is independent of Apple, Ford and Lin
   timing remain hardware checks. Android owns consent/default selection; this
   build does not suppress required dialogs or establish the older crash's cause.
   No tag/release is published.
+
+## Version 1.3.4 validation — 2026-11-29
+
+- All four suites passed: 4,110 passed, two existing skips, no failures (4,112 total;
+  app 85, core 241, shared 1985, common 1801). Resource collisions remain 14 reviewed/0 unreviewed.
+- Eighteen API 25/27/33 reconnect cases cover paused replacement controls, the actual
+  registered session callback routing Next/Previous to the replacement controller,
+  queued old audio starts, late old sink closes, stale session-active delivery and
+  requesting focus only once music starts. Android's actual OEM key dispatch is not
+  reproduced by these desktop tests. Existing focus opt-out/call-focus tests also pass.
+- Debug and optimized R8 builds passed. App debug lint passed with 47 advisory warnings
+  and no errors. An additional direct `:carplay-shared:lintDebug` audit fails with 33
+  existing errors (including one Fatal) and 81 warnings; all reported error source files
+  are byte-identical to 1.3.3, and that module has no source/configuration changes here.
+  Those vendor issues are recorded rather than suppressing lint or expanding this fix.
+- Verified 1.3.4/10304 package, same V2 update certificate and 16 KiB alignment. Permissions,
+  SDK targets, ABIs and launcher are unchanged. All 15 native binaries and 59 non-generated
+  asset files (including licenses and public experimental identity) match 1.3.3 exactly;
+  two generated dex optimization profiles were regenerated for the changed bytecode.
+- Test APK: 4,346,219 bytes; SHA-256
+  `272c0860865a2279f44f262c2eb5cd49668f51302c3247f891452b99cf9b0b0f`. Previous 1.3.3 APK retained; matching 1.3.4 R8 mapping archived.
+  No UI geometry changed. Actual Linkswell paused/playing replug, ignition, steering-wheel
+  delivery, calls and connection timing still need vehicle verification. No tag/release
+  is published. The clock and reversing-audio settings are OEM controls; no OEM firmware
+  change is included in this app update.

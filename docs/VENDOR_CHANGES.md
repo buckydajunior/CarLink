@@ -68,6 +68,7 @@ After a pull, run `python3 scripts/resource_collisions.py` and the build and tes
 
 | File | Change | Why |
 |---|---|---|
+| `common/.../CarPlayMediaKeys.kt`, `CarPlayHostActivity.kt`; media-focus and reconnect tests | Register the Android media session when projection becomes active (also on adopting a live background session), including paused playback. Request music audio focus separately, only when music starts. Give each sink an `AudioSource` token and validate it when queued audio events are delivered. | Reconnecting a paused iPhone previously left no Android media-button session until another music track started. Old sink shutdown/events could also overwrite a replacement's playback state. Existing controller/request focus guards and focus opt-out remain intact; actual Linkswell steering-wheel delivery still requires a truck test. |
 | `common/build.gradle.kts` | `project(":shared")` → `project(":carplay-shared")` | Module renamed in CarLink's settings. |
 | `shared/src/main/jni/Android.mk`, `shared/.../network/LegacyHotspotRadio.kt` | Native library `local_hotspot_radio` → `diplay_hotspot_radio` | DiAuto ships a library with the same file name (same C source, different JNI package). |
 | `shared/.../hud/BydStandaloneHudOutput.kt`, `shared/.../hud/BydStarterBridge.kt` | Added `com.carlink.app` / `com.carlink.app.hudtest` to the package allowlists | These are the authors' own safety gates; the firmware side is still verified by signature and fingerprint. |
