@@ -3,6 +3,7 @@ package com.carlink.app.diagnostics
 import android.app.Application
 import com.carlink.core.diagnostics.EventLog
 import com.carlink.core.diagnostics.LogMasking
+import com.shilapi.xcertplay.CarPlayHostIntegration
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -92,6 +93,18 @@ class ConnectionLogTest {
         org.junit.Assert.assertEquals("CarLink", e.tag)
         org.junit.Assert.assertEquals("start CARPLAY USB #s1", e.message)
         org.junit.Assert.assertNull(ConnectionLog.parseSaved("  signals=none"))
+    }
+
+    @Test fun exportIncludesExistingMediaKeyReportAndItsEvidenceLimits() {
+        val mediaKeys = CarPlayHostIntegration.mediaKeyReport()
+        assertTrue(mediaKeys.isNotEmpty())
+
+        val text = ConnectionLog.export(context, "F-150 connection log").readText()
+        assertTrue(text.contains("Steering-wheel / media-key events (current app process only)"))
+        assertTrue(text.contains("Restarting clears this history"))
+        assertTrue(text.contains("Only events that reached these app handlers are listed"))
+        assertTrue(text.contains("sent=true means queued, not acknowledged by the iPhone"))
+        mediaKeys.forEach { assertTrue(text, text.contains(LogMasking.mask(it))) }
     }
 
     @Test fun exportIncludesAnEarlierSavedCrashWithoutLeakingItsSensitiveLines() {

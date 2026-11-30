@@ -118,14 +118,19 @@ The regression blocked the old trim path while a codec load was held and passes
 with the nonblocking cache. No blanket startup delay or automatic crash restart
 loop is added. Actual cold connection timing still needs measurement on the unit.
 
-Version 1.3.4 registers Android media-button controls as soon as CarPlay projection
-connects, including reconnects while the iPhone is paused. Audio focus still waits
-for music; USB handshake alone does not claim media keys. A live background session
-can be adopted without replacing its controls. Sink-owned audio notifications reject
-queued or late events from an old connection so they cannot change the replacement's
-playback state. These desktop regressions address concrete registration/ownership
-gaps; the reported intermittent steering-wheel failure still needs verification on
-the Linkswell. No connection delay, periodic focus retry or OEM firmware change is added.
+Version 1.3.5 restores the media-button behavior from 1.3.3 after the Linkswell
+reported that 1.3.4 lost steering-wheel Next/Previous even on first connection.
+The entire 1.3.4 media-key runtime change is reverted: music requests audio focus
+before creating/activating the Android media session, and connection/adoption does
+not register an earlier paused session. The higher version installs over 1.3.4.
+This is a regression rollback; the original occasional miss after reconnect remains
+unresolved. Desktop callback tests did not establish OEM physical-key routing.
+
+Settings > Share connection log now includes the existing bounded, redacted
+wheel/media-key history from the current app process. Export immediately after a
+failure, before restarting the app or tablet. It records only events that reached
+the app; a queued key is not an iPhone acknowledgement. This export addition does
+not alter key routing or audio focus.
 
 Version 1.3.3 corrects a USB startup regression in 1.3.2. Removing the router's
 Direct Boot eligibility could exclude this app from Android 8.1's saved-default USB
@@ -313,6 +318,10 @@ CarPlay is Apple's trademark. This project is independent of Apple, Ford and Lin
 
 ## Version 1.3.4 validation — 2026-11-29
 
+**Withdrawn after vehicle feedback:** steering-wheel Next/Previous stopped working
+even on first connection. Unit-test success did not validate the OEM routing path.
+Version 1.3.5 reverts this media-key change to 1.3.3 behavior.
+
 - All four suites passed: 4,110 passed, two existing skips, no failures (4,112 total;
   app 85, core 241, shared 1985, common 1801). Resource collisions remain 14 reviewed/0 unreviewed.
 - Eighteen API 25/27/33 reconnect cases cover paused replacement controls, the actual
@@ -335,3 +344,28 @@ CarPlay is Apple's trademark. This project is independent of Apple, Ford and Lin
   delivery, calls and connection timing still need vehicle verification. No tag/release
   is published. The clock and reversing-audio settings are OEM controls; no OEM firmware
   change is included in this app update.
+
+## Version 1.3.5 validation — 2026-11-29
+
+- Regression rollback: `CarPlayMediaKeys.kt` and `CarPlayHostActivity.kt` are
+  byte-identical to the previously working 1.3.3 commit `ba958731f2402778dc1f4ae31d061902439eb04f`.
+  The 1.3.4 early registration/focus split and audio-source API are removed. This
+  restores the prior runtime policy; it does not establish the original rare
+  reconnect failure's cause or validate physical key delivery on the Linkswell.
+- All four suites passed: 4,102 passed, two existing skips, no failures (4,104 total;
+  app 87, core 241, shared 1985, common 1791). Focused media/focus/no-picture and
+  diagnostic export tests passed before the full run. Report coverage includes
+  API 27/28/33 and app export on API 27/29, key/focus evidence, bounds and redaction.
+- Debug, optimized R8 and app debug lint passed (47 advisory warnings/no errors).
+  Resource collisions remain 14 reviewed/0 unreviewed. The previous 1.3.4 direct
+  shared-library lint audit remains recorded separately (33 existing errors/81
+  warnings); it was not rerun or suppressed. Shared sources/configuration are unchanged.
+- Verified 1.3.5/10305, same V2 update certificate,16 KiB alignment, unchanged
+  permissions/SDKs/ABIs/launcher,15 native binaries and59 non-generated assets.
+  Two dex profiles were regenerated. Test APK:4,346,219 bytes; SHA-256
+  `b2d9e1ca3b12d109cdd663a9371e4d9b7aaa16eb5c3522f3c33c7652431d23cc`. Prior APKs retained;1.3.4 is marked withdrawn in its notes/receipt.
+- No UI geometry changes. Install as an update over1.3.4, reconnect the phone and
+  check first-connect steering controls. If the problem occurs, export Settings >
+  Share connection log before restarting so the current-process ring is retained.
+  Actual truck first-connect/reconnect/ignition/calls/timing remain unverified.
+  No tag or release is published.

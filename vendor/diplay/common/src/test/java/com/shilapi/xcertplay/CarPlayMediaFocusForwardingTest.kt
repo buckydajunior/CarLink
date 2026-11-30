@@ -26,7 +26,6 @@ import org.robolectric.util.ReflectionHelpers
 class CarPlayMediaFocusForwardingTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val controllers = mutableListOf<CarPlayController>()
-    private lateinit var source: CarPlayMediaKeys.AudioSource
     private val sinks = mutableListOf<AndroidMediaSink>()
 
     @Before fun enableFocusAndGrantRequests() {
@@ -104,11 +103,11 @@ class CarPlayMediaFocusForwardingTest {
         clearInvocations(sink)
         val audio = shadowOf(app.getSystemService(AudioManager::class.java))
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
-        CarPlayMediaKeys.onMediaAudioChanged(source, true)
+        CarPlayMediaKeys.onMediaAudioChanged(true)
         shadowOf(Looper.getMainLooper()).idle()
         verify(sink, never()).onMediaAudioFocusChanged(AudioManager.AUDIOFOCUS_GAIN)
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-        CarPlayMediaKeys.onMediaAudioChanged(source, true)
+        CarPlayMediaKeys.onMediaAudioChanged(true)
         shadowOf(Looper.getMainLooper()).idle()
         verify(sink).onMediaAudioFocusChanged(AudioManager.AUDIOFOCUS_GAIN)
     }
@@ -152,7 +151,7 @@ class CarPlayMediaFocusForwardingTest {
         val listener = start(controller, sink)
         listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
         clearInvocations(sink)
-        CarPlayMediaKeys.onMediaAudioChanged(source, true) // AudioTrack is still present during the call.
+        CarPlayMediaKeys.onMediaAudioChanged(true) // AudioTrack is still present during the call.
         shadowOf(Looper.getMainLooper()).idle()
         verify(sink, never()).onMediaAudioFocusChanged(AudioManager.AUDIOFOCUS_GAIN)
         // Android's own return notification remains sufficient without a new play event.
@@ -200,9 +199,8 @@ class CarPlayMediaFocusForwardingTest {
         `when`(controller.nowPlayingSnapshot()).thenReturn(CarPlayNowPlaying())
         CarPlayBackgroundSession.store(controller, sink, 800, 480, Any(),
             CarPlaySessionDisplay(800, 480, Surface.ROTATION_0, false, false, 800, 480)) {}
-        source = CarPlayMediaKeys.AudioSource()
-        CarPlayMediaKeys.attach(app, controller, source)
-        CarPlayMediaKeys.onMediaAudioChanged(source, true)
+        CarPlayMediaKeys.attach(app, controller)
+        CarPlayMediaKeys.onMediaAudioChanged(true)
         shadowOf(Looper.getMainLooper()).idle()
         if (clearInitialGrant) clearInvocations(sink)
         val request = ReflectionHelpers.getField<AudioFocusRequestCompat>(CarPlayMediaKeys, "focusRequest")

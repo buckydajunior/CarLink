@@ -148,6 +148,10 @@ object ConnectionLog {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         return File(dir, "carlink-connection-log-$stamp.txt").apply {
             writeText(format(read(context), "$header\nConnection: USB CarPlay") +
+                "\nSteering-wheel / media-key events (current app process only)\n" +
+                "Restarting clears this history. Only events that reached these app handlers are listed; " +
+                "sent=true means queued, not acknowledged by the iPhone.\n" +
+                CarPlayHostIntegration.mediaKeyReport().joinToString("\n") { LogMasking.mask(it) } + "\n" +
                 "\nSaved Java crash (may be from an earlier installed version)\n" +
                 CarPlayHostIntegration.lastCrashReport(context) +
                 "\nA missing Java record does not rule out a native crash or an unresponsive app.\n")
