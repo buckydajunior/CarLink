@@ -98,6 +98,15 @@ object CarPlayHostIntegration {
     fun authenticationError(context: Context): Throwable? =
         runCatching { DiPlayBootstrap.ensure(context, AirPlayPersistence.loadMfiTarget(context)) }.exceptionOrNull()
 
+    /** CarLink: read the bounded, redacted saved Java crash without opening engine diagnostics. Call on a worker. */
+    fun lastCrashReport(context: Context): String = CrashRecord.report(context)
+
+    /**
+     * CarLink: existing bounded, redacted wheel/media-key events from this app process only.
+     * Reads memory without probing or enabling any input service. A queued key is not an iPhone acknowledgement.
+     */
+    fun mediaKeyReport(): List<String> = WheelKeyLog.report(WheelKeyService.connected())
+
     // ---------------------------------------------------------------- CarLink: session lifecycle
 
     /**
