@@ -118,6 +118,21 @@ The regression blocked the old trim path while a codec load was held and passes
 with the nonblocking cache. No blanket startup delay or automatic crash restart
 loop is added. Actual cold connection timing still needs measurement on the unit.
 
+Version 1.3.6 adds **Settings > Save log to USB**. Tap it while the problem is
+happening, choose the flash drive in Android's file picker, then tap Save. The app
+captures the log before opening the picker, writes it on a worker and reopens the
+saved file to verify its byte count and hash before showing “Saved and checked”.
+Cancellation or failure keeps the captured copy for retry; Share can send that same
+copy. The status shows the actual saved filename and byte count. If the drive is
+not listed, choose Downloads and copy the file with Linkswell's file manager.
+The [Storage Access Framework](https://developer.android.com/training/data-storage/shared/documents-files)
+uses access to the document the driver selects; no broad storage permission is added.
+Pending captures use unique private filenames and survive picker recreation. External
+picker/share launches wait for resumed export screens and are cancelled when the
+user leaves those screens. Export does no work during startup or normal playback.
+The steering-wheel Next/Previous issue remains unresolved; this update makes its
+failure log easier to retrieve. Media key/focus code still matches 1.3.3 exactly.
+
 Version 1.3.5 restores the media-button behavior from 1.3.3 after the Linkswell
 reported that 1.3.4 lost steering-wheel Next/Previous even on first connection.
 The entire 1.3.4 media-key runtime change is reverted: music requests audio focus
@@ -369,3 +384,27 @@ Version 1.3.5 reverts this media-key change to 1.3.3 behavior.
   Share connection log before restarting so the current-process ring is retained.
   Actual truck first-connect/reconnect/ignition/calls/timing remain unverified.
   No tag or release is published.
+
+## Version 1.3.6 validation — 2026-12-07
+
+- All four suites passed: 4,152 passed, two existing skips, no failures (4,154 total;
+  app 137, core 241, shared 1985, common 1791). Fifty additional platform cases cover
+  document writing/readback, source retention, metadata, privacy and export lifecycle.
+- API 27/33 fake-provider cases reject empty, truncated, oversized and same-size corrupt
+  saves and read/write failures; confirm exact Unicode bytes, actual provider filenames,
+  retry/Share from the same captured source, unique names and URI/file validation.
+  API 27/29 Home cases cover RESUMED-only launch, stale-route cancellation and picker
+  recreation/cancel/retry. View-model cases cover coalescing and lost-cache recovery.
+- Debug, optimized R8 and app debug lint passed (48 advisory warnings/no errors).
+  Resource collisions remain 14 reviewed/0 unreviewed. The older direct shared-library
+  lint audit remains documented separately and was not rerun or suppressed.
+- Recorded 36 affected/new gallery images: Settings, tablet-bar variants, call audio,
+  saving and saved states at landscape/portrait head-unit and phone sizes in both themes.
+  Inspected representative images for legibility, wrapping and Save visibility.
+- Verified 1.3.6/10306, same V2 update certificate,16 KiB alignment and unchanged
+  permissions/SDKs/ABIs/launcher. No storage permissions or new Activities are added.
+  All 15 native binaries and59 non-generated assets match1.3.3; two dex profiles were
+  regenerated. APK:4,348,011 bytes; SHA-256 `a05a2912d5daec342c54381f613069b052153abb4d27879994e44713facecd6c`.
+- Both media runtime files still match1.3.3 exactly. Steering-wheel track routing remains
+  unresolved. Actual Linkswell picker/USB-drive saving, ignition/replug/calls and connection
+  timing require vehicle checks. No tag/release is published.

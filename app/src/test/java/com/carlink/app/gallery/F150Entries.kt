@@ -7,6 +7,8 @@ import com.carlink.app.ui.wired.WiredHomeContent
 import com.carlink.app.ui.wired.WiredSettingsContent
 import com.carlink.app.ui.wired.EqualizerContent
 import com.carlink.app.ui.wired.CallAudioContent
+import com.carlink.app.ui.LogExportStage
+import com.carlink.app.ui.LogExportUiState
 import com.carlink.core.audio.EqualizerSettings
 import com.carlink.core.settings.SystemBarVisibility
 import com.carlink.core.core.Engine
@@ -29,6 +31,10 @@ fun f150Entries() = listOf(
     },
     GalleryEntry("settings") { WiredSettingsContent(180) },
     GalleryEntry("settings-bars") { WiredSettingsContent(180, bars = SystemBarVisibility(true, true)) },
+    GalleryEntry("log-saving") { WiredSettingsContent(180, logExport = LogExportUiState(LogExportStage.SAVING,
+        "Saving and checking the file. Keep the flash drive plugged in…")) },
+    GalleryEntry("log-saved") { WiredSettingsContent(180, logExport = LogExportUiState(LogExportStage.SAVED,
+        "Saved and checked carlink-connection-log-20261207-120000.txt (24,150 bytes).")) },
     // Synthetic live-level fixture for layout; real levels come from post-EQ PCM.
     GalleryEntry("equalizer") { EqualizerContent(
         EqualizerSettings(true, listOf(2f, 3f, 1f, 0f, -1f, 0f, -2f, 1f, 2f, 1f)),

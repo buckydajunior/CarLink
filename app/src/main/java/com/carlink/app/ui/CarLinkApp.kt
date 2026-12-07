@@ -24,13 +24,14 @@ enum class Route { HOME, SETTINGS, EQUALIZER, CALL_AUDIO, ABOUT }
 
 /** The CarPlay car tile returns to its running projection on Back. */
 @Composable
-fun CarLinkApp(vm: CarLinkViewModel, onExitToCarHome: () -> Unit) {
+fun CarLinkApp(vm: CarLinkViewModel, logExport: LogExportViewModel, onExitToCarHome: () -> Unit) {
     var route by rememberSaveable { mutableStateOf(Route.HOME) }
     var fromCar by rememberSaveable { mutableStateOf(false) }
     val view = LocalView.current
     val lightBars = route != Route.HOME && MaterialTheme.colorScheme.background.luminance() > .5f
     SideEffect {
         vm.onRouteRendered(route)
+        logExport.onRouteShown(route)
         (view.context as? Activity)?.window?.let { window ->
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = lightBars
@@ -42,27 +43,35 @@ fun CarLinkApp(vm: CarLinkViewModel, onExitToCarHome: () -> Unit) {
     LaunchedEffect(requests) { if (requests > 0) { route = Route.SETTINGS; fromCar = true } }
     val navigate: (Route) -> Unit = { next ->
         vm.onRouteShown(next)
+        logExport.onRouteShown(next)
         route = next
     }
     val back: () -> Unit = {
         vm.cancelAutomaticProjection()
         when (route) {
-            Route.ABOUT, Route.EQUALIZER, Route.CALL_AUDIO -> route = Route.SETTINGS
+            Route.ABOUT, Route.EQUALIZER, Route.CALL_AUDIO -> {
+                logExport.onRouteShown(Route.SETTINGS)
+                route = Route.SETTINGS
+            }
             Route.SETTINGS -> {
+                logExport.onRouteShown(Route.HOME)
                 route = Route.HOME
                 if (fromCar) vm.returnToProjection()
                 fromCar = false
             }
-            Route.HOME -> onExitToCarHome()
+            Route.HOME -> {
+                logExport.onRouteShown(Route.HOME)
+                onExitToCarHome()
+            }
         }
     }
     BackHandler(onBack = back)
     when (route) {
         Route.HOME -> WiredHomeScreen(vm, navigate)
-        Route.SETTINGS -> WiredSettingsScreen(vm, onBack = back, onAbout = { navigate(Route.ABOUT) },
+        Route.SETTINGS -> WiredSettingsScreen(vm, logExport, onBack = back, onAbout = { navigate(Route.ABOUT) },
             onEqualizer = { navigate(Route.EQUALIZER) }, onCallAudio = { navigate(Route.CALL_AUDIO) })
         Route.EQUALIZER -> EqualizerScreen(vm, onBack = back)
-        Route.CALL_AUDIO -> CallAudioScreen(vm, onBack = back)
+        Route.CALL_AUDIO -> CallAudioScreen(vm, logExport, onBack = back)
         Route.ABOUT -> AboutScreen(onBack = back)
     }
 }

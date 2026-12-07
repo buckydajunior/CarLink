@@ -10,6 +10,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 /** Where a connection-log line came from. */
 enum class LogSource { CARPLAY, CARLINK }
@@ -141,20 +142,24 @@ object ConnectionLog {
         LogSource.CARLINK -> "CL"
     }
 
-    /** Writes a bounded USB report to the private share cache, with no radio or device probes. */
-    fun export(context: Context, header: String): File {
-        val dir = File(context.cacheDir, CarLinkFileProvider.SHARED_DIR).apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        return File(dir, "carlink-connection-log-$stamp.txt").apply {
-            writeText(format(read(context), "$header\nConnection: USB CarPlay") +
+    /** Captures the same bounded, redacted report for sharing or saving. Call on a worker. */
+    fun captureSnapshot(context: Context, header: String): String =
+        format(read(context), "$header\nConnection: USB CarPlay") +
                 "\nSteering-wheel / media-key events (current app process only)\n" +
                 "Restarting clears this history. Only events that reached these app handlers are listed; " +
                 "sent=true means queued, not acknowledged by the iPhone.\n" +
                 CarPlayHostIntegration.mediaKeyReport().joinToString("\n") { LogMasking.mask(it) } + "\n" +
                 "\nSaved Java crash (may be from an earlier installed version)\n" +
                 CarPlayHostIntegration.lastCrashReport(context) +
-                "\nA missing Java record does not rule out a native crash or an unresponsive app.\n")
+                "\nA missing Java record does not rule out a native crash or an unresponsive app.\n"
+
+    /** Writes a USB report without deleting another report awaiting a share/save result. */
+    fun export(context: Context, header: String): File {
+        val snapshot = captureSnapshot(context, header)
+        val dir = File(context.cacheDir, CarLinkFileProvider.SHARED_DIR).apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        return File(dir, "carlink-connection-log-$stamp-${UUID.randomUUID()}.txt").apply {
+            writeText(snapshot)
         }
     }
 

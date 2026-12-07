@@ -7,11 +7,7 @@ import android.hardware.usb.UsbManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.carlink.app.BuildConfig
 import com.carlink.app.F150Profile
-import com.carlink.app.R
-import com.carlink.app.diagnostics.CarLinkFileProvider
-import com.carlink.app.diagnostics.ConnectionLog
 import com.carlink.app.entry.HomeLauncher
 import com.carlink.app.ui.theme.RenderingMode
 import com.carlink.app.ui.theme.RenderingPolicy
@@ -30,7 +26,6 @@ import com.carlink.core.audio.EqualizerController
 import com.carlink.core.audio.EqualizerSettings
 import com.shilapi.xcertplay.AirPlayPersistence
 import com.shilapi.xcertplay.airplay.AirPlayPhysicalSizeBasis
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,8 +33,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 data class DisplayPrefs(
     val themeMode: ThemeMode,
@@ -201,17 +194,5 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
         _equalizer.value = EqualizerController.saveSettings(app, settings)
     }
 
-    fun shareWiredLog() {
-        viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) {
-                ConnectionLog.export(app, "F-150 Lariat / Linkswell / USB CarPlay\n" +
-                    "Version ${BuildConfig.VERSION_NAME}; Android ${android.os.Build.VERSION.RELEASE}\n" +
-                    "Device ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}; CarPlay width ${_carPlayWidth.value} mm\n" +
-                    "Reported microphone: external, plugged into Linkswell\n" +
-                    "Software call echo cancellation requested: ${_callEchoCancellation.value}")
-            }
-            val label = app.getString(R.string.carlink_f150_share_log)
-            CarLinkFileProvider.shareText(app, file, label, label)
-        }
-    }
+
 }

@@ -3,6 +3,8 @@ package com.carlink.app.ui
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,6 +18,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.carlink.core.connection.Connection
 import com.carlink.core.entry.AfterUserUnlock
 import com.carlink.app.entry.HomeLauncher
+import com.carlink.app.R
+import com.carlink.app.diagnostics.CarLinkFileProvider
+import java.io.File
 import com.carlink.app.ui.theme.CarLinkTheme
 import com.carlink.app.ui.theme.UiProfileDetector
 import kotlinx.coroutines.launch
@@ -23,9 +28,15 @@ import kotlinx.coroutines.launch
 /** CarLink's launcher and hub. Hosts every CarLink screen (see ui/CarLinkApp.kt). */
 class HomeActivity : ComponentActivity() {
     private val vm: CarLinkViewModel by viewModels()
+    private val logExport: LogExportViewModel by viewModels()
     private var ready = false
     private var newIntentBeforeSetup = false
     private var pendingSetup: AfterUserUnlock.Pending? = null
+    private var pendingLogResult: ActivityResult? = null
+    private val saveLog = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        pendingLogResult = result
+        deliverLogResult()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,16 +58,39 @@ class HomeActivity : ComponentActivity() {
             val profile = remember(display.uiProfileMode) { UiProfileDetector.detect(this, display.uiProfileMode) }
             CarLinkTheme(profile, display.themeMode, display.interfaceScale, display.liteRendering) {
                 androidx.compose.foundation.layout.Box {
-                    CarLinkApp(vm, onExitToCarHome = ::exitToCarHome)
+                    CarLinkApp(vm, logExport, onExitToCarHome = ::exitToCarHome)
                 }
             }
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                vm.automaticProjectionReady.collect { open -> if (open) vm.openStartupProjectionIfReady() }
+                launch { vm.automaticProjectionReady.collect { open -> if (open) vm.openStartupProjectionIfReady() } }
+                launch {
+                    logExport.requests.collect { request ->
+                        if (request != null && logExport.takeRequest(request)) {
+                            if (request.save) {
+                                try { saveLog.launch(LogExportViewModel.createDocumentIntent(request.filename)) }
+                                catch (_: android.content.ActivityNotFoundException) { logExport.pickerUnavailable() }
+                                catch (_: SecurityException) { logExport.pickerUnavailable() }
+                            } else {
+                                val label = getString(R.string.carlink_f150_share_log)
+                                val file = File(File(cacheDir, CarLinkFileProvider.SHARED_DIR), request.filename)
+                                logExport.shared(CarLinkFileProvider.shareText(this@HomeActivity, file, label, label))
+                            }
+                        }
+                    }
+                }
             }
         }
+        deliverLogResult()
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) refreshHome()
+    }
+
+    private fun deliverLogResult() {
+        if (!ready) return // Do not touch private export state before user unlock.
+        val result = pendingLogResult ?: return
+        pendingLogResult = null
+        logExport.destinationChosen(if (result.resultCode == RESULT_OK) result.data?.data else null)
     }
 
     override fun onStart() {

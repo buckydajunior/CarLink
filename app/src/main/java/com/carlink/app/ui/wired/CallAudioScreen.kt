@@ -10,12 +10,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.carlink.app.R
 import com.carlink.app.ui.CarLinkViewModel
+import com.carlink.app.ui.LogExportViewModel
+import com.carlink.app.ui.LogExportUiState
 import com.carlink.app.ui.theme.CarLinkTokens
 
 @Composable
-fun CallAudioScreen(vm: CarLinkViewModel, onBack: () -> Unit) {
+fun CallAudioScreen(vm: CarLinkViewModel, logExport: LogExportViewModel, onBack: () -> Unit) {
     val enabled by vm.callEchoCancellation.collectAsStateWithLifecycle()
-    CallAudioContent(enabled, vm::setCallEchoCancellation, onBack, vm::shareWiredLog)
+    val export by logExport.ui.collectAsStateWithLifecycle()
+    CallAudioContent(enabled, vm::setCallEchoCancellation, onBack, logExport::share, logExport::saveToUsb, export)
 }
 
 @Composable
@@ -24,6 +27,8 @@ fun CallAudioContent(
     onEchoCancellation: (Boolean) -> Unit = {},
     onBack: () -> Unit = {},
     onShareLog: () -> Unit = {},
+    onSaveLog: () -> Unit = {},
+    logExport: LogExportUiState = LogExportUiState(),
 ) {
     WiredPage {
         WiredBackButton(onBack)
@@ -38,8 +43,6 @@ fun CallAudioContent(
         }
         Text(stringResource(R.string.carlink_f150_call_echo_apply), Modifier.padding(vertical = 16.dp),
             style = MaterialTheme.typography.bodyLarge)
-        OutlinedButton(onShareLog, Modifier.fillMaxWidth().heightIn(min = CarLinkTokens.dimens.minTouch)) {
-            Text(stringResource(R.string.carlink_f150_share_log))
-        }
+        LogExportActions(logExport, onSaveLog, onShareLog)
     }
 }

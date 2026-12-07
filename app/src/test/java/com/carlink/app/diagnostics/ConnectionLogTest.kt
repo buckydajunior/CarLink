@@ -87,6 +87,20 @@ class ConnectionLogTest {
         org.junit.Assert.assertFalse(text.contains("External Bluetooth probe"))
     }
 
+    @Test fun captureSnapshotHasTheSameContentsAsTheExistingShareExport() {
+        val snapshot = ConnectionLog.captureSnapshot(context, "F-150 connection log")
+        assertEquals(snapshot, ConnectionLog.export(context, "F-150 connection log").readText())
+    }
+
+    @Test fun anotherShareExportCannotReplaceOrDeleteAnEarlierReport() {
+        val first = ConnectionLog.export(context, "First report")
+        val original = first.readBytes()
+        val second = ConnectionLog.export(context, "Second report")
+        assertTrue(first.name != second.name)
+        org.junit.Assert.assertArrayEquals(original, first.readBytes())
+        assertTrue(second.readText().startsWith("Second report"))
+    }
+
     @Test fun savedCarLinkLinesComeBackForReportsAfterARestart() {
         val e = ConnectionLog.parseSaved("1793734323164 [CarLink] start CARPLAY USB #s1")!!
         org.junit.Assert.assertEquals(1793734323164L, e.timeMillis)

@@ -19,6 +19,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.carlink.app.F150Profile
 import com.carlink.app.R
 import com.carlink.app.ui.CarLinkViewModel
+import com.carlink.app.ui.LogExportViewModel
+import com.carlink.app.ui.LogExportUiState
 import com.carlink.app.ui.Route
 import com.carlink.app.ui.home.IdleClockView
 import com.carlink.app.ui.home.IdleConnectionUi
@@ -79,13 +81,15 @@ fun WiredHomeContent(
 }
 
 @Composable
-fun WiredSettingsScreen(vm: CarLinkViewModel, onBack: () -> Unit, onAbout: () -> Unit, onEqualizer: () -> Unit,
+fun WiredSettingsScreen(vm: CarLinkViewModel, logExport: LogExportViewModel, onBack: () -> Unit, onAbout: () -> Unit, onEqualizer: () -> Unit,
     onCallAudio: () -> Unit) {
     val width by vm.carPlayWidth.collectAsStateWithLifecycle()
     val bars by vm.systemBars.collectAsStateWithLifecycle()
     val equalizer by vm.equalizer.collectAsStateWithLifecycle()
-    WiredSettingsContent(width, vm::setCarPlayWidth, onBack, onAbout, vm::shareWiredLog,
-        bars, vm::showStatusBar, vm::showBottomBar, equalizer.enabled, onEqualizer, onCallAudio)
+    val export by logExport.ui.collectAsStateWithLifecycle()
+    WiredSettingsContent(width, vm::setCarPlayWidth, onBack, onAbout, logExport::share,
+        bars, vm::showStatusBar, vm::showBottomBar, equalizer.enabled, onEqualizer, onCallAudio,
+        logExport::saveToUsb, export)
 }
 
 @Composable
@@ -101,6 +105,8 @@ fun WiredSettingsContent(
     equalizerEnabled: Boolean = false,
     onEqualizer: () -> Unit = {},
     onCallAudio: () -> Unit = {},
+    onSaveLog: () -> Unit = {},
+    logExport: LogExportUiState = LogExportUiState(),
 ) {
     val labels = listOf(
         R.string.carlink_f150_size_standard, R.string.carlink_f150_size_large,
@@ -108,6 +114,8 @@ fun WiredSettingsContent(
     )
     WiredPage {
         WiredBackButton(onBack)
+        Spacer(Modifier.height(24.dp))
+        LogExportActions(logExport, onSaveLog, onShareLog)
         Spacer(Modifier.height(24.dp))
         Text(stringResource(R.string.carlink_f150_tablet_bars), style = MaterialTheme.typography.headlineMedium)
         Text(stringResource(R.string.carlink_f150_bars_body), Modifier.padding(vertical = 16.dp),
@@ -145,10 +153,6 @@ fun WiredSettingsContent(
             Spacer(Modifier.height(12.dp))
         }
         Spacer(Modifier.height(16.dp))
-        OutlinedButton(onShareLog, Modifier.fillMaxWidth().heightIn(min = CarLinkTokens.dimens.minTouch)) {
-            Text(stringResource(R.string.carlink_f150_share_log))
-        }
-        Spacer(Modifier.height(12.dp))
         OutlinedButton(onAbout, Modifier.fillMaxWidth().heightIn(min = CarLinkTokens.dimens.minTouch)) {
             Text(stringResource(R.string.carlink_f150_about))
         }

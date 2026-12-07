@@ -17,7 +17,7 @@ class CarLinkFileProvider : FileProvider() {
         fun authority(context: Context) = "${context.packageName}.carlink.files"
 
         /** Opens the system share sheet for a text file in `cache/shared/`. */
-        fun shareText(context: Context, file: File, subject: String, chooserTitle: String) {
+        fun shareText(context: Context, file: File, subject: String, chooserTitle: String): Boolean = runCatching {
             val uri = getUriForFile(context, authority(context), file)
             val send = Intent(Intent.ACTION_SEND)
                 .setType("text/plain")
@@ -27,7 +27,8 @@ class CarLinkFileProvider : FileProvider() {
             send.clipData = ClipData.newRawUri(subject, uri)
             val chooser = Intent.createChooser(send, chooserTitle)
             if (context !is android.app.Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(chooser) }
-        }
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
     }
 }

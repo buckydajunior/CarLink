@@ -1,6 +1,7 @@
 package com.carlink.app.ui
 
 import android.app.Application
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
@@ -37,8 +38,14 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.shadows.ShadowLog
+import kotlinx.coroutines.CoroutineDispatcher
 import java.lang.reflect.Proxy
 import java.lang.reflect.Modifier
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
 
 /** Real Home lifecycle/intent handling, with a fake connected engine and no USB hardware. */
 @RunWith(RobolectricTestRunner::class)
@@ -117,6 +124,7 @@ class HomeProjectionHandoffTest {
     private fun vm(activity: HomeActivity) = ViewModelProvider(activity)[CarLinkViewModel::class.java].also {
         assertSame("The ViewModel must use this test's current Application", app, it.getApplication<Application>())
     }
+    private fun exportVm(activity: HomeActivity) = ViewModelProvider(activity)[LogExportViewModel::class.java]
     private fun readyHome(controller: ActivityController<HomeActivity>) {
         vm(controller.get()).onRouteShown(Route.HOME)
         controller.resume(); idle()
@@ -128,6 +136,104 @@ class HomeProjectionHandoffTest {
         while (true) add(shadow.nextStartedActivity ?: break)
     }
     private fun projections() = launches().filter { it.component?.className == CarPlayHostActivity::class.java.name }
+
+    @Test fun aPreparedLogCannotOpenThePickerBehindAStoppedHome() {
+        val controller = home(usbStartup = false)
+        readyHome(controller)
+        val worker = QueuedLogWorker()
+        val export = exportVm(controller.get()).apply {
+            workerDispatcher = worker
+            onRouteShown(Route.SETTINGS)
+        }
+        export.saveToUsb()
+        assertEquals(LogExportStage.PREPARING, export.ui.value.stage)
+        controller.pause().stop(); idle()
+        worker.completeNext(); idle()
+        assertEquals(LogExportStage.CHOOSING, export.ui.value.stage)
+        assertNull(shadowOf(controller.get()).peekNextStartedActivityForResult())
+
+        controller.start(); idle()
+        assertNull("STARTED alone must not launch external UI", shadowOf(controller.get()).peekNextStartedActivityForResult())
+        controller.resume(); idle()
+        val picker = shadowOf(controller.get()).nextStartedActivityForResult
+            ?: throw AssertionError("Save did not launch a document picker")
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, picker.intent.action)
+        assertTrue(picker.intent.hasCategory(Intent.CATEGORY_OPENABLE))
+        assertEquals("text/plain", picker.intent.type)
+        assertNotNull(picker.intent.getStringExtra(Intent.EXTRA_TITLE))
+        assertNull(export.requests.value)
+        assertNull("A delivered request is one-shot", shadowOf(controller.get()).peekNextStartedActivityForResult())
+    }
+
+    @Test fun navigatingAwayBeforeWorkerDeliveryDiscardsThePendingPicker() {
+        val controller = home(usbStartup = false)
+        readyHome(controller)
+        val worker = QueuedLogWorker()
+        val export = exportVm(controller.get()).apply {
+            workerDispatcher = worker
+            onRouteShown(Route.SETTINGS)
+        }
+        export.saveToUsb()
+        // The snapshot finishes on IO, but its continuation has not reached main yet.
+        worker.completeNext()
+        export.onRouteShown(Route.ABOUT)
+        idle()
+        assertEquals(LogExportStage.IDLE, export.ui.value.stage)
+        assertNull(export.requests.value)
+        assertNull(shadowOf(controller.get()).peekNextStartedActivityForResult())
+
+        export.onRouteShown(Route.SETTINGS)
+        controller.pause().stop().start().resume(); idle()
+        assertNull("Returning later must not replay the cancelled Save", shadowOf(controller.get()).peekNextStartedActivityForResult())
+    }
+
+    @Test fun recreationAndPickerCancellationKeepTheSamePreparedFilenameForRetry() {
+        val controller = home(usbStartup = false)
+        readyHome(controller)
+        val worker = QueuedLogWorker()
+        val export = exportVm(controller.get()).apply {
+            workerDispatcher = worker
+            onRouteShown(Route.SETTINGS)
+        }
+        export.saveToUsb()
+        worker.completeNext(); idle()
+        val picker = shadowOf(controller.get()).nextStartedActivityForResult
+            ?: throw AssertionError("Save did not launch a document picker")
+        val filename = picker.intent.getStringExtra(Intent.EXTRA_TITLE)
+        assertNotNull(filename)
+
+        controller.recreate(); idle()
+        assertSame("An Android recreation retains the export operation's ViewModel", export, exportVm(controller.get()))
+        shadowOf(controller.get()).callOnActivityResult(picker.requestCode, Activity.RESULT_CANCELED, null)
+        idle()
+        assertEquals(LogExportStage.CANCELLED, export.ui.value.stage)
+        assertNull("A recreated Home must not launch a second picker automatically", shadowOf(controller.get()).peekNextStartedActivityForResult())
+
+        export.onRouteShown(Route.SETTINGS)
+        export.saveToUsb()
+        worker.completeNext(); idle()
+        val retry = shadowOf(controller.get()).nextStartedActivityForResult
+            ?: throw AssertionError("Retry did not launch a document picker")
+        assertEquals("Retry keeps the pre-picker report instead of recapturing newer events",
+            filename, retry.intent.getStringExtra(Intent.EXTRA_TITLE))
+    }
+
+    /** Keep file work off main while choosing exactly when its result can return to the Activity. */
+    private class QueuedLogWorker : CoroutineDispatcher() {
+        private val queued = LinkedBlockingQueue<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) { queued.add(block) }
+
+        fun completeNext() {
+            val next = queued.poll(5, TimeUnit.SECONDS) ?: throw AssertionError("No log worker was queued")
+            val failure = AtomicReference<Throwable?>()
+            val worker = thread(name = "test-log-export") {
+                try { next.run() } catch (error: Throwable) { failure.set(error) }
+            }
+            worker.join(5_000)
+            assertFalse("Log file work did not finish", worker.isAlive)
+            failure.get()?.let { throw AssertionError("Log worker failed", it) }
+        }
+    }
 
     @Test fun usbStartupWaitsForResumedHomeThenReordersOnceWithoutAnotherSession() {
         connected()
