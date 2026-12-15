@@ -26,7 +26,8 @@
     <string name="carlink_f150_share_log">Share connection log</string>
     <string name="carlink_f150_log_title">Connection log</string>
     <string name="carlink_f150_track_title">Steering-wheel track controls (experimental)</string>
-    <string name="carlink_f150_track_help">While parked, play music in CarPlay, then use this action to select CarPlay as the Linkswell music source. Keep calls and camera views closed during the test.</string>
+    <string name="carlink_f150_track_automatic">Select CarPlay music controls automatically</string>
+    <string name="carlink_f150_track_help">Check the music source once per CarPlay connection when CarPlay is visible and music is playing. Calls and reverse-camera views are skipped. You can also try the action below while parked.</string>
     <string name="carlink_f150_track_use">Use CarPlay music controls</string>
     <string name="carlink_f150_track_checking">Checking the head unit’s current source…</string>
     <string name="carlink_f150_track_need_music">Connect your iPhone and play CarPlay music before trying this action.</string>
@@ -35,7 +36,7 @@
     <string name="carlink_f150_track_already">The head unit already permits Android music controls. Test Next/Previous and save a connection log if they still fail.</string>
     <string name="carlink_f150_track_source_unsupported">This source cannot be changed by this action. Save a connection log for review.</string>
     <string name="carlink_f150_track_requested">Music-source handoff requested. Return to CarPlay and test steering-wheel Next/Previous. Save a log if they still fail.</string>
-    <string name="carlink_f150_track_not_confirmed">The request was sent, but the source change could not be confirmed. Test once and save a connection log.</string>
+    <string name="carlink_f150_track_not_confirmed">A source request was attempted, but its result could not be confirmed. Test once and save a connection log.</string>
     <string name="carlink_f150_track_unavailable">The Linkswell source status is unavailable. No source request was made. Save a connection log.</string>
     <string name="carlink_f150_track_firmware_unsupported">This action is unavailable for the installed Linkswell software. Save a connection log.</string>
     <string name="carlink_f150_save_log_usb">Save log to USB</string>

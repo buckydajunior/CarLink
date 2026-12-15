@@ -26,7 +26,7 @@ internal interface MusicReadiness {
 
 internal interface MusicSourceSession {
     suspend fun snapshot(): LinkswellMediaService.Snapshot
-    suspend fun requestHandoff()
+    suspend fun requestHandoff(eligible: (LinkswellMediaService.Snapshot) -> Boolean, dispatched: () -> Unit): Boolean
 }
 
 internal interface MusicSourceGateway {
@@ -48,7 +48,8 @@ internal class LinkswellMusicControls(
                 val native = this
                 object : MusicSourceSession {
                     override suspend fun snapshot() = native.snapshot()
-                    override suspend fun requestHandoff() = native.requestHandoff()
+                    override suspend fun requestHandoff(eligible: (LinkswellMediaService.Snapshot) -> Boolean,
+                        dispatched: () -> Unit) = native.requestHandoff(eligible, dispatched)
                 }.block()
             }
     },
@@ -59,33 +60,30 @@ internal class LinkswellMusicControls(
 
     suspend fun request(visible: () -> Boolean): TrackControlResult {
         if (!operation.tryLock()) return TrackControlResult.BUSY
-        var sent = false
+        var dispatched = false
+        var stage = "readiness"
         try {
             val token = readiness.token() ?: return blocked(TrackControlResult.NEED_MUSIC)
-            if (!visible()) return blocked(TrackControlResult.NOT_VISIBLE)
-            if (!readiness.current(token)) return blocked(TrackControlResult.NEED_MUSIC)
-            if (readiness.inCall()) return blocked(TrackControlResult.UNSAFE)
+            guard(token, visible)?.let { return blocked(it) }
+            stage = "verify_bind"
             return gateway.withSession {
+                stage = "read_before"
                 val before = snapshot()
                 note("track source before mode=${before.mode} reverse=${before.reversing} bt=${before.bluetoothState}")
                 currentCoroutineContext().ensureActive()
-                // Recheck after all background verification/binding/reads, immediately before sending.
-                if (!visible()) return@withSession blocked(TrackControlResult.NOT_VISIBLE)
-                if (!readiness.current(token)) return@withSession blocked(TrackControlResult.NEED_MUSIC)
-                if (readiness.inCall() || before.reversing || before.bluetoothState >= 4) {
-                    return@withSession blocked(TrackControlResult.UNSAFE)
-                }
-                if (androidMediaKeysAllowed(before.mode)) {
-                    return@withSession blocked(TrackControlResult.ALREADY_AVAILABLE)
-                }
-                // Only known native audio sources; never AUX/camera, TV, DVD or unknown modes.
-                if (before.mode !in setOf(1, 6, 7, 11)) {
-                    return@withSession blocked(TrackControlResult.UNSUPPORTED_SOURCE)
-                }
-                requestHandoff()
-                sent = true
-                note("track source handoff requested from=${before.mode}; OEM command is delayed, not acknowledged")
+                guard(token, visible, before)?.let { return@withSession blocked(it) }
+                stage = "handoff"
+                var skipped: TrackControlResult? = null
+                val accepted = requestHandoff(eligible = { latest ->
+                    // Runs on the Binder worker: use a thread-safe foreground lease, not View access.
+                    note("track source dispatch check mode=${latest.mode} reverse=${latest.reversing} bt=${latest.bluetoothState}")
+                    guard(token, visible, latest).also { skipped = it } == null
+                }, dispatched = { dispatched = true })
+                if (!accepted) return@withSession blocked(skipped ?: TrackControlResult.UNAVAILABLE)
+                note("track source handoff requested via=binder125 target=99 from=${before.mode}; not a key acknowledgement")
+                stage = "readback_wait"
                 awaitSource() // One status readback, not a retry or periodic reclaim loop.
+                stage = "read_after"
                 val after = snapshot()
                 note("track source after mode=${after.mode} reverse=${after.reversing} bt=${after.bluetoothState}")
                 if (after.reversing || after.bluetoothState >= 4 || readiness.inCall()) {
@@ -93,22 +91,45 @@ internal class LinkswellMusicControls(
                 }
                 if (androidMediaKeysAllowed(after.mode)) TrackControlResult.REQUESTED else TrackControlResult.NOT_CONFIRMED
             }
-        } catch (_: TimeoutCancellationException) {
-            return failed(sent)
+        } catch (error: TimeoutCancellationException) {
+            failure(stage, error, dispatched)
+            return failed(dispatched)
         } catch (cancelled: CancellationException) {
-            note("track source check cancelled sent=$sent; no automatic retry")
+            note("track source check cancelled stage=$stage dispatched=$dispatched; no automatic retry")
             throw cancelled
-        } catch (_: UnsupportedOperationException) {
-            return if (sent) failed(true) else blocked(TrackControlResult.UNSUPPORTED_FIRMWARE)
-        } catch (_: Exception) {
-            return failed(sent)
+        } catch (error: UnsupportedOperationException) {
+            failure(stage, error, dispatched)
+            return if (dispatched) failed(true) else blocked(TrackControlResult.UNSUPPORTED_FIRMWARE)
+        } catch (error: Exception) {
+            failure(stage, error, dispatched)
+            return failed(dispatched)
         } finally {
             operation.unlock()
         }
     }
 
-    private fun failed(sent: Boolean): TrackControlResult = if (sent) {
-        note("track source handoff was sent; status verification unavailable; no retry")
+    /** Readiness queries and the foreground lease are safe to read on the Binder worker. */
+    private fun guard(token: Any, visible: () -> Boolean,
+        native: LinkswellMediaService.Snapshot? = null): TrackControlResult? {
+        if (!visible()) return TrackControlResult.NOT_VISIBLE
+        if (!readiness.current(token)) return TrackControlResult.NEED_MUSIC
+        if (readiness.inCall() || native?.reversing == true || (native?.bluetoothState ?: 0) >= 4) {
+            return TrackControlResult.UNSAFE
+        }
+        if (native != null) {
+            if (androidMediaKeysAllowed(native.mode)) return TrackControlResult.ALREADY_AVAILABLE
+            if (native.mode !in setOf(1, 6, 7, 11)) return TrackControlResult.UNSUPPORTED_SOURCE
+        }
+        return null
+    }
+
+    private fun failure(stage: String, error: Exception, dispatched: Boolean) {
+        // Only fixed stage + exception type: never copy platform messages containing paths/identifiers.
+        note("track source failure stage=$stage error=${error.javaClass.simpleName} dispatched=$dispatched")
+    }
+
+    private fun failed(dispatched: Boolean): TrackControlResult = if (dispatched) {
+        note("track source handoff dispatch attempted; outcome unconfirmed; no retry")
         TrackControlResult.NOT_CONFIRMED
     } else blocked(TrackControlResult.UNAVAILABLE)
 

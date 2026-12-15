@@ -87,9 +87,13 @@ fun WiredSettingsScreen(vm: CarLinkViewModel, logExport: LogExportViewModel, onB
     val bars by vm.systemBars.collectAsStateWithLifecycle()
     val equalizer by vm.equalizer.collectAsStateWithLifecycle()
     val export by logExport.ui.collectAsStateWithLifecycle()
+    val automatic by vm.automaticTrackControls.collectAsStateWithLifecycle()
+    val automaticResult by vm.automaticTrackResult.collectAsStateWithLifecycle()
     WiredSettingsContent(width, vm::setCarPlayWidth, onBack, onAbout, logExport::share,
         bars, vm::showStatusBar, vm::showBottomBar, equalizer.enabled, onEqualizer, onCallAudio,
-        logExport::saveToUsb, export, trackControls = { TrackControlsPanel(vm.trackControls) })
+        logExport::saveToUsb, export, trackControls = {
+            TrackControlsPanel(vm.trackControls, automatic, vm::setAutomaticTrackControls, automaticResult)
+        })
 }
 
 @Composable

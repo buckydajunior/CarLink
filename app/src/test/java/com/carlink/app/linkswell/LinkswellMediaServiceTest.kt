@@ -14,6 +14,7 @@ import android.os.Binder
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
+import android.os.RemoteException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
@@ -53,20 +54,111 @@ class LinkswellMediaServiceTest {
         assertTrue(context.broadcasts.isEmpty())
     }
 
-    @Test fun handoffIsExplicitTargetedAndContainsOnlyOurPackageName(): Unit = runBlocking {
+    @Test fun explicitHandoffUsesFixedSourceTransactionOffMainEvenWhenOemBroadcastIsProtected(): Unit = runBlocking {
         val context = ServiceContext(app)
+        var attempted = false
+        var eligibilityChecked = false
+        context.binder.protocol.onHandoff = { assertTrue(attempted) }
         client().withService(context) {
             snapshot()
             assertTrue(context.broadcasts.isEmpty())
-            requestHandoff()
+            assertEquals(listOf(46, 90, 91), context.binder.protocol.calls)
+            assertTrue(requestHandoff(eligible = { latest ->
+                assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
+                assertEquals(LinkswellMediaService.Snapshot(11, false, 3), latest)
+                eligibilityChecked = true
+                true
+            }, dispatched = {
+                assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
+                assertTrue(eligibilityChecked)
+                attempted = true
+            }))
         }
-        val sent = context.broadcasts.single()
-        assertEquals("com.szchoiceway.ACTION_3RD_MUSIC_APK_START", sent.action)
-        assertEquals("com.szchoiceway.eventcenter", sent.`package`)
-        assertNull(sent.component) // This receiver is dynamically registered, not a manifest class.
-        assertEquals(context.packageName, sent.getStringExtra("packagename"))
-        assertEquals(setOf("packagename"), sent.extras!!.keySet())
-        assertEquals(0, sent.flags)
+        assertEquals(listOf(46, 90, 91, 46, 90, 91, 125), context.binder.protocol.calls)
+        assertEquals(listOf(99), context.binder.protocol.handoffArguments)
+        assertTrue(context.binder.protocol.offMain)
+        assertTrue(context.broadcasts.isEmpty()) // Protected OEM broadcast is never attempted.
+        assertEquals(1, context.unbinds)
+    }
+
+    @Test fun freshNativeStateReachesTheFinalGuardAndFalseEligibilityNeverDispatches(): Unit = runBlocking {
+        val context = ServiceContext(app)
+        var attempted = false
+        var checked: LinkswellMediaService.Snapshot? = null
+        client().withService(context) {
+            assertEquals(LinkswellMediaService.Snapshot(11, false, 3), snapshot())
+            // The native call/reverse state changed after the coordinator's earlier snapshot.
+            context.binder.protocol.values.putAll(mapOf(46 to 1, 90 to 1, 91 to 5))
+            assertFalse(requestHandoff(eligible = {
+                checked = it
+                !it.reversing && it.bluetoothState < 4
+            }, dispatched = { attempted = true }))
+        }
+        assertEquals(LinkswellMediaService.Snapshot(1, true, 5), checked)
+        assertFalse(attempted)
+        assertEquals(listOf(46, 90, 91, 46, 90, 91), context.binder.protocol.calls)
+        assertTrue(context.binder.protocol.handoffArguments.isEmpty())
+        assertTrue(context.broadcasts.isEmpty())
+        assertEquals(1, context.unbinds)
+    }
+
+    @Test fun deniedRejectedOrIncompleteHandoffReplyFailsWithoutFallbackOrLosingAttemptStatus() {
+        for (failure in listOf("denied", "rejected", "incomplete")) {
+            val context = ServiceContext(app)
+            context.binder.protocol.handoffFailure = failure
+            var attempted = false
+            val error = assertThrows(Exception::class.java) {
+                runBlocking {
+                    client().withService(context) {
+                        requestHandoff(eligible = { true }, dispatched = { attempted = true })
+                    }
+                }
+            }
+            if (failure == "denied") assertTrue(error is SecurityException) else assertTrue(error is IOException)
+            assertTrue(attempted)
+            assertEquals(listOf(46, 90, 91, 125), context.binder.protocol.calls)
+            assertEquals(listOf(99), context.binder.protocol.handoffArguments)
+            assertEquals(1, context.unbinds)
+            assertTrue(context.broadcasts.isEmpty())
+        }
+    }
+
+    @Test fun remoteFailureAfterSideEffectsStillRecordsAnAttemptAndNeverRetries() {
+        val context = ServiceContext(app)
+        context.binder.failAfterHandoff = true
+        var attempted = false
+        assertThrows(RemoteException::class.java) {
+            runBlocking {
+                client().withService(context) {
+                    requestHandoff(eligible = { true }, dispatched = { attempted = true })
+                }
+            }
+        }
+        assertTrue(attempted)
+        assertEquals(0, context.binder.protocol.values[46]) // Fake service already changed mode.
+        assertEquals(listOf(46, 90, 91, 125), context.binder.protocol.calls)
+        assertEquals(listOf(99), context.binder.protocol.handoffArguments)
+        assertEquals(1, context.unbinds)
+        assertTrue(context.broadcasts.isEmpty())
+    }
+
+    @Test fun failedFreshStatusReadCannotRunEligibilityOrMarkAHandoffAttempt() {
+        val context = ServiceContext(app)
+        context.binder.protocol.denyRead = true
+        var checked = false
+        var attempted = false
+        assertThrows(SecurityException::class.java) {
+            runBlocking {
+                client().withService(context) {
+                    requestHandoff(eligible = { checked = true; true }, dispatched = { attempted = true })
+                }
+            }
+        }
+        assertFalse(checked)
+        assertFalse(attempted)
+        assertEquals(listOf(46), context.binder.protocol.calls)
+        assertTrue(context.binder.protocol.handoffArguments.isEmpty())
+        assertEquals(1, context.unbinds)
     }
 
     @Test fun verificationRunsOffMainAndFailureDoesNotBindOrBroadcast() {
@@ -77,7 +169,7 @@ class LinkswellMediaServiceTest {
             throw UnsupportedOperationException("Unknown firmware")
         })
         assertThrows(UnsupportedOperationException::class.java) {
-            runBlocking { client.withService(context) { requestHandoff() } }
+            runBlocking { client.withService(context) { requestAllowed() } }
         }
         assertTrue(offMain)
         assertEquals(0, context.binds)
@@ -131,7 +223,7 @@ class LinkswellMediaServiceTest {
     @Test fun timeoutUnbindsAndAnInFlightLateCallbackCannotRunTheBlock() {
         val context = ServiceContext(app).apply { deliverImmediately = false }
         assertThrows(TimeoutCancellationException::class.java) {
-            runBlocking { client(timeout = 40).withService(context) { requestHandoff() } }
+            runBlocking { client(timeout = 40).withService(context) { requestAllowed() } }
         }
         assertEquals(1, context.unbinds)
         context.connection!!.onServiceConnected(LinkswellMediaService.COMPONENT, context.binder)
@@ -141,7 +233,7 @@ class LinkswellMediaServiceTest {
 
     @Test fun cancellationUnbindsAndDiscardsCapturedLateServiceDelivery(): Unit = runBlocking {
         val context = ServiceContext(app).apply { deliverImmediately = false }
-        val job = launch(Dispatchers.Default) { client().withService(context) { requestHandoff() } }
+        val job = launch(Dispatchers.Default) { client().withService(context) { requestAllowed() } }
         assertTrue(context.attempted.await(3, TimeUnit.SECONDS))
         val captured = context.connection!!
         job.cancelAndJoin()
@@ -154,7 +246,7 @@ class LinkswellMediaServiceTest {
     @Test fun cancellationDuringBindReleasesExactlyOnceAfterBindReturns(): Unit = runBlocking {
         val release = CountDownLatch(1)
         val context = ServiceContext(app).apply { holdBind = release; deliverImmediately = false }
-        val job = launch(Dispatchers.Default) { client().withService(context) { requestHandoff() } }
+        val job = launch(Dispatchers.Default) { client().withService(context) { requestAllowed() } }
         try {
             assertTrue(context.attempted.await(3, TimeUnit.SECONDS))
             job.cancel()
@@ -173,7 +265,7 @@ class LinkswellMediaServiceTest {
             val context = ServiceContext(app).apply { deliverImmediately = false }
             val job = launch(Dispatchers.Default) {
                 assertThrows(IOException::class.java) {
-                    runBlocking { client().withService(context) { requestHandoff() } }
+                    runBlocking { client().withService(context) { requestAllowed() } }
                 }
             }
             assertTrue(context.attempted.await(3, TimeUnit.SECONDS))
@@ -195,11 +287,11 @@ class LinkswellMediaServiceTest {
             snapshot()
             context.binder.die()
             assertThrows(IOException::class.java) { runBlocking { snapshot() } }
-            assertThrows(IOException::class.java) { runBlocking { requestHandoff() } }
+            assertThrows(IOException::class.java) { runBlocking { requestAllowed() } }
         }
         assertEquals(1, context.unbinds)
         assertEquals(1, context.binder.unlinks)
-        assertThrows(IOException::class.java) { runBlocking { escaped.requestHandoff() } }
+        assertThrows(IOException::class.java) { runBlocking { escaped.requestAllowed() } }
         assertTrue(context.broadcasts.isEmpty())
     }
 
@@ -252,6 +344,9 @@ class LinkswellMediaServiceTest {
 
     private suspend fun verifyFixture(file: File, hash: String) =
         LinkswellMediaService.verifyInstalledApk(app, 27, "rockchip", "rk3399", file.length(), hash)
+
+    private suspend fun LinkswellMediaService.Session.requestAllowed(): Boolean =
+        requestHandoff(eligible = { true }, dispatched = {})
 
     private fun installFixture(case: String = "valid"): File {
         val file = File.createTempFile("eventcenter-", ".apk", app.cacheDir)
@@ -307,13 +402,22 @@ class LinkswellMediaServiceTest {
             return accepted
         }
         override fun unbindService(conn: ServiceConnection) { assertSame(connection, conn); unbinds++ }
-        override fun sendBroadcast(intent: Intent) { broadcasts += Intent(intent) }
+        override fun sendBroadcast(intent: Intent) {
+            broadcasts += Intent(intent)
+            throw SecurityException("The OEM music-start broadcast is protected")
+        }
     }
 
     private class StatusBinder(val protocol: Protocol = Protocol()) : IBinder by protocol {
         var links = 0
         var unlinks = 0
+        var failAfterHandoff = false
         private var recipient: IBinder.DeathRecipient? = null
+        override fun transact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            val accepted = protocol.transact(code, data, reply, flags)
+            if (code == 125 && failAfterHandoff) throw RemoteException("Failure after source selection")
+            return accepted
+        }
         override fun linkToDeath(recipient: IBinder.DeathRecipient, flags: Int) { links++; this.recipient = recipient }
         override fun unlinkToDeath(recipient: IBinder.DeathRecipient, flags: Int): Boolean {
             assertSame(this.recipient, recipient)
@@ -326,7 +430,10 @@ class LinkswellMediaServiceTest {
 
     private class Protocol(descriptor: String = LinkswellMediaService.DESCRIPTOR) : Binder() {
         val calls = mutableListOf<Int>()
+        val handoffArguments = mutableListOf<Int>()
         val values = mutableMapOf(46 to 11, 90 to 0, 91 to 3)
+        var handoffFailure: String? = null
+        var onHandoff: () -> Unit = {}
         var denyRead = false
         var rejectRead = false
         var incomplete = false
@@ -334,11 +441,26 @@ class LinkswellMediaServiceTest {
         init { attachInterface(null, descriptor) }
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
             data.enforceInterface("com.szchoiceway.eventcenter.IEventService")
-            assertEquals(0, data.dataAvail()) // Getters have no request arguments.
             assertEquals(0, flags)
-            assertTrue(code in setOf(46, 90, 91))
+            assertTrue(code in setOf(46, 90, 91, 125))
             calls += code
             offMain = offMain && Looper.myLooper() != Looper.getMainLooper()
+            if (code == 125) {
+                val mode = data.readInt()
+                handoffArguments += mode
+                assertEquals(99, mode)
+                assertEquals(0, data.dataAvail()) // The sole allowed mutator has one fixed argument.
+                onHandoff()
+                when (handoffFailure) {
+                    "rejected" -> return false
+                    "incomplete" -> return true
+                    "denied" -> { reply!!.writeException(SecurityException("Source request denied")); return true }
+                }
+                values[46] = 0
+                reply!!.writeNoException()
+                return true
+            }
+            assertEquals(0, data.dataAvail()) // All other calls are argument-free getters.
             if (rejectRead) return false
             if (denyRead) { reply!!.writeException(SecurityException("Status denied")); return true }
             reply!!.writeNoException()

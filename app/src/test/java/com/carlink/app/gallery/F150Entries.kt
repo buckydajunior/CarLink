@@ -36,6 +36,8 @@ fun f150Entries() = listOf(
     GalleryEntry("settings-bars") { WiredSettingsContent(180, bars = SystemBarVisibility(true, true)) },
     GalleryEntry("track-requested") { WiredPage { TrackControlsContent(TrackControlResult.REQUESTED) } },
     GalleryEntry("track-unavailable") { WiredPage { TrackControlsContent(TrackControlResult.UNAVAILABLE) } },
+    GalleryEntry("track-not-confirmed") { WiredPage { TrackControlsContent(TrackControlResult.NOT_CONFIRMED) } },
+    GalleryEntry("track-auto-off") { WiredPage { TrackControlsContent(automatic = false) } },
     GalleryEntry("log-saving") { WiredSettingsContent(180, logExport = LogExportUiState(LogExportStage.SAVING,
         "Saving and checking the file. Keep the flash drive plugged in…")) },
     GalleryEntry("log-saved") { WiredSettingsContent(180, logExport = LogExportUiState(LogExportStage.SAVED,

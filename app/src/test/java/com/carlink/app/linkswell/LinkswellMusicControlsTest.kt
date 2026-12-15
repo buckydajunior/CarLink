@@ -1,6 +1,7 @@
 package com.carlink.app.linkswell
 
 import android.app.Application
+import android.os.RemoteException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -35,6 +36,9 @@ class LinkswellMusicControlsTest {
         var releases = 0
         var onRead: suspend (Int) -> Unit = {}
         var onBind: suspend () -> Unit = {}
+        var onHandoff: suspend () -> Unit = {}
+        var transportError: Exception? = null
+        var latest: LinkswellMediaService.Snapshot? = null
         override suspend fun <T> withSession(block: suspend MusicSourceSession.() -> T): T {
             binds++
             try { onBind(); return block() } finally { releases++ }
@@ -44,7 +48,15 @@ class LinkswellMusicControlsTest {
             onRead(reads)
             return if (reads == 1) before else after
         }
-        override suspend fun requestHandoff() { sends++ }
+        override suspend fun requestHandoff(eligible: (LinkswellMediaService.Snapshot) -> Boolean,
+            dispatched: () -> Unit): Boolean {
+            onHandoff()
+            if (!eligible(latest ?: before)) return false
+            dispatched()
+            sends++
+            transportError?.let { throw it }
+            return true
+        }
     }
 
     private class Fixture {
@@ -158,7 +170,7 @@ class LinkswellMusicControlsTest {
         f.source.onRead = { if (it == 2) throw IOException() }
         assertEquals(TrackControlResult.NOT_CONFIRMED, f.use())
         assertEquals(1, f.source.sends)
-        assertTrue(f.notes.any { it.contains("handoff was sent") })
+        assertTrue(f.notes.any { it.contains("handoff dispatch attempted") })
         assertFalse(f.notes.any { it.contains("no handoff") })
     }
 
@@ -210,6 +222,58 @@ class LinkswellMusicControlsTest {
         assertEquals(1, f.source.sends)
         assertEquals(1, f.source.reads)
         assertEquals(1, f.source.releases)
-        assertTrue(f.notes.any { it.contains("cancelled sent=true") })
+        assertTrue(f.notes.any { it.contains("cancelled") && it.contains("dispatched=true") })
+    }
+
+    @Test fun staleForegroundOrMusicOwnerOnBinderQueueNeverDispatches(): Unit = runBlocking {
+        for (condition in 0..3) {
+            val f = Fixture()
+            f.source.onHandoff = {
+                when (condition) {
+                    0 -> f.visible = false
+                    1 -> f.ready.owner = Any()
+                    2 -> f.ready.playing = false
+                    else -> f.ready.call = true
+                }
+            }
+            assertTrue(f.use() in setOf(TrackControlResult.NOT_VISIBLE, TrackControlResult.NEED_MUSIC,
+                TrackControlResult.UNSAFE))
+            assertEquals(0, f.source.sends)
+            assertEquals(1, f.source.releases)
+        }
+    }
+
+    @Test fun freshNativeStateAfterBinderQueueCanCancelTheRequest(): Unit = runBlocking {
+        for ((latest, expected) in listOf(
+            LinkswellMediaService.Snapshot(1, true, 1) to TrackControlResult.UNSAFE,
+            LinkswellMediaService.Snapshot(1, false, 4) to TrackControlResult.UNSAFE,
+            LinkswellMediaService.Snapshot(0, false, 1) to TrackControlResult.ALREADY_AVAILABLE,
+            LinkswellMediaService.Snapshot(40, false, 1) to TrackControlResult.UNSUPPORTED_SOURCE,
+        )) {
+            val f = Fixture()
+            f.source.latest = latest
+            assertEquals(expected, f.use())
+            assertEquals(0, f.source.sends)
+            assertTrue(f.notes.any { it.contains("dispatch check mode=${latest.mode}") })
+        }
+    }
+
+    @Test fun remoteFailureAfterDispatchCannotClaimNoRequestAndNeverCopiesErrorMessage(): Unit = runBlocking {
+        val f = Fixture()
+        f.source.transportError = RemoteException("private /storage/device-id/phone-name")
+        assertEquals(TrackControlResult.NOT_CONFIRMED, f.use())
+        assertEquals(1, f.source.sends)
+        assertEquals(1, f.source.reads)
+        assertTrue(f.notes.any { it.contains("stage=handoff error=RemoteException dispatched=true") })
+        assertFalse(f.notes.any { it.contains("no handoff") || it.contains("private") || it.contains("device-id") })
+    }
+
+    @Test fun failureBeforeTransportLogsItsStageAndDoesNotPretendToSend(): Unit = runBlocking {
+        val f = Fixture()
+        f.source.onHandoff = { throw IOException("private /storage/identifier") }
+        assertEquals(TrackControlResult.UNAVAILABLE, f.use())
+        assertEquals(0, f.source.sends)
+        assertTrue(f.notes.any { it.contains("stage=handoff error=IOException dispatched=false") })
+        assertFalse(f.notes.any { it.contains("private") || it.contains("identifier") })
     }
 }

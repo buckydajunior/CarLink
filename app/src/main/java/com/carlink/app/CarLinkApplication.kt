@@ -11,6 +11,9 @@ import com.shilapi.xcertplay.CarPlayHostIntegration
 
 /** No Android Auto Application, second process, floating overlay or discovery startup. */
 class CarLinkApplication : Application() {
+    internal val musicControls by lazy { com.carlink.app.linkswell.LinkswellMusicControls(this) }
+    internal var automaticMusicControls: com.carlink.app.linkswell.LinkswellAutomaticMusicControls? = null
+        private set
     override fun onCreate() {
         super.onCreate()
         com.carlink.core.entry.AfterUserUnlock.run(this, this) { initializeUnlocked() }
@@ -38,6 +41,8 @@ class CarLinkApplication : Application() {
             host = HomeLauncher,
             waitingView = CarPlayWaitingContent::create,
         ))
+        automaticMusicControls = com.carlink.app.linkswell.LinkswellAutomaticMusicControls(this) { musicControls }
+            .also { it.install() }
         // Size changes apply on reconnect, preserving native video resolution.
         CarPlayHostIntegration.liveSizeWidthsMm = emptyList()
         com.carlink.core.diagnostics.EventLog.add("Startup",

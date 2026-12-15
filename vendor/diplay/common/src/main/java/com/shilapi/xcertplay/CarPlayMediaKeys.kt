@@ -24,6 +24,9 @@ import com.shilapi.xcertplay.host.R
 import com.shilapi.xcertplay.hud.BydOutputSettings
 import com.shilapi.xcertplay.media.CarPlayNowPlaying
 import com.shilapi.xcertplay.orchestration.CarPlayController
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.Executors
 import java.util.concurrent.Executor
 import kotlin.math.roundToInt
@@ -70,6 +73,10 @@ internal object CarPlayMediaKeys {
     private var artwork: Bitmap? = null
     private val artworkCache = LinkedHashMap<Int, Bitmap?>()
     private var placeholder: Bitmap? = null
+    private val musicSourceState = MutableStateFlow<Any?>(null)
+    private val musicSourceReadOnly = musicSourceState.asStateFlow()
+    private var scheduledMusicSource: Any? = null
+    private var musicSourceRevision = 0L
 
     @Synchronized
     fun attach(context: Context, next: CarPlayController) {
@@ -360,6 +367,7 @@ internal object CarPlayMediaKeys {
                         transientFocusInterrupted = false
                     }
                 }
+                queueMusicSourceLocked()
                 true
             }
         }
@@ -395,6 +403,7 @@ internal object CarPlayMediaKeys {
         focusRequest = null
         focusHeld = false
         transientFocusInterrupted = false
+        queueMusicSourceLocked()
     }
 
     private fun publishPlaybackStateLocked() {
@@ -416,6 +425,7 @@ internal object CarPlayMediaKeys {
                 )
                 .build(),
         )
+        queueMusicSourceLocked()
     }
 
     private fun send(index: Int, source: String) {
@@ -441,6 +451,29 @@ internal object CarPlayMediaKeys {
     internal fun musicSourceToken(): Any? {
         if (controller?.isClosed() != false || !mediaAudioActive || !focusHeld || transientFocusInterrupted) return null
         return session?.takeIf { nowPlaying.playing && it.isActive }
+    }
+
+    /** Observation only: querying/subscribing never creates a session or requests focus. */
+    @Synchronized
+    internal fun musicSourceChanges(): StateFlow<Any?> {
+        queueMusicSourceLocked()
+        return musicSourceReadOnly
+    }
+
+    /** Coalesce metadata repeats and publish outside the media-key monitor, even for inline collectors. */
+    private fun queueMusicSourceLocked() {
+        val next = musicSourceToken()
+        if (scheduledMusicSource === next) return
+        scheduledMusicSource = next
+        val revision = ++musicSourceRevision
+        mainHandler.post {
+            val current = synchronized(this) {
+                if (revision != musicSourceRevision) return@post
+                // A controller can close before its queued detach arrives. Never publish that token.
+                musicSourceToken().also { scheduledMusicSource = it }
+            }
+            musicSourceState.value = current
+        }
     }
 
     /** A steering-wheel media key captured outside the Android key stream (Geely/Lynk). */

@@ -10,7 +10,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.carlink.app.R
 import com.carlink.app.linkswell.LinkswellMusicControls
@@ -19,28 +18,35 @@ import com.carlink.app.ui.theme.CarLinkTokens
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun TrackControlsPanel(controls: LinkswellMusicControls) {
+internal fun TrackControlsPanel(controls: LinkswellMusicControls, automatic: Boolean,
+    onAutomatic: (Boolean) -> Unit, automaticResult: TrackControlResult?) {
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val foreground = remember(view, lifecycle) { TrackControlsForeground(view, lifecycle) }
+    DisposableEffect(foreground) {
+        foreground.observe()
+        onDispose { foreground.close() }
+    }
     var result by remember { mutableStateOf(TrackControlResult.IDLE) }
-    TrackControlsContent(result) {
-        if (result != TrackControlResult.CHECKING) {
+    val shown = if (result == TrackControlResult.IDLE) automaticResult ?: result else result
+    TrackControlsContent(shown, automatic = automatic, onAutomatic = onAutomatic, onUse = {
+        if (shown != TrackControlResult.CHECKING) {
             result = TrackControlResult.CHECKING
             scope.launch {
-                result = controls.request {
-                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && view.hasWindowFocus()
-                }
+                result = controls.request(foreground::isVisible)
             }
         }
-    }
+    })
 }
 
 @Composable
-internal fun TrackControlsContent(result: TrackControlResult = TrackControlResult.IDLE, onUse: () -> Unit = {}) {
+internal fun TrackControlsContent(result: TrackControlResult = TrackControlResult.IDLE, onUse: () -> Unit = {},
+    automatic: Boolean = true, onAutomatic: (Boolean) -> Unit = {}) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.carlink_f150_track_title), style = MaterialTheme.typography.titleLarge)
+            PreferenceSwitch(stringResource(R.string.carlink_f150_track_automatic), automatic, onAutomatic)
             Text(stringResource(R.string.carlink_f150_track_help), style = MaterialTheme.typography.bodyLarge)
             OutlinedButton(onUse, Modifier.fillMaxWidth().heightIn(min = CarLinkTokens.dimens.minTouch),
                 enabled = result != TrackControlResult.CHECKING) {

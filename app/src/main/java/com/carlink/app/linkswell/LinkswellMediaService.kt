@@ -26,7 +26,6 @@ internal object LinkswellMediaService {
     internal const val PACKAGE = "com.szchoiceway.eventcenter"
     internal val COMPONENT = ComponentName(PACKAGE, "$PACKAGE.EventService")
     internal const val DESCRIPTOR = "$PACKAGE.IEventService"
-    internal const val HANDOFF_ACTION = "com.szchoiceway.ACTION_3RD_MUSIC_APK_START"
     internal const val APK_BYTES = 9_206_381L
     internal const val APK_SHA256 = "2b0ecfa043427c0d4556fcba9188f39891373f4486dbe8378a9aecb6aa1030c5"
 
@@ -52,7 +51,7 @@ internal object LinkswellMediaService {
                     binding.watchDeath(binder)
                 }
                 currentCoroutineContext().ensureActive()
-                return Session(app, binder, binding).block()
+                return Session(binder, binding).block()
             } finally {
                 binding.close()
             }
@@ -60,7 +59,6 @@ internal object LinkswellMediaService {
     }
 
     class Session internal constructor(
-        private val context: Context,
         private val binder: IBinder,
         private val binding: Binding,
     ) {
@@ -77,14 +75,34 @@ internal object LinkswellMediaService {
         }
 
         /**
-         * A request, never an acknowledgement. OEM queues a source change about 100 ms later;
-         * once delivered that work cannot be canceled here. Nothing calls this automatically.
+         * The OEM's exported source-selection API, restricted here to its third-party source.
+         * Reads fresh native status and checks the caller's thread-safe guard on IO immediately
+         * before dispatch. [dispatched] records a possible transmission, even if the remote call
+         * later throws. Acceptance is not proof of key delivery. No automatic invocation/retry.
          */
-        suspend fun requestHandoff() {
+        suspend fun requestHandoff(eligible: (Snapshot) -> Boolean, dispatched: () -> Unit): Boolean = withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
             binding.requireOpen()
-            context.sendBroadcast(Intent(HANDOFF_ACTION).setPackage(PACKAGE)
-                .putExtra("packagename", context.packageName))
+            val latest = snapshot()
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(DESCRIPTOR)
+                data.writeInt(99) // SRC_NULL: never expose arbitrary OEM mode selection.
+                currentCoroutineContext().ensureActive()
+                binding.requireOpen()
+                if (!eligible(latest)) return@withContext false
+                currentCoroutineContext().ensureActive()
+                binding.requireOpen()
+                dispatched()
+                if (!binder.transact(125, data, reply, 0)) throw IOException("Linkswell source request was not accepted")
+                if (reply.dataAvail() < 4) throw IOException("Incomplete Linkswell source response")
+                reply.readException()
+                true
+            } finally {
+                reply.recycle()
+                data.recycle()
+            }
         }
 
         private suspend fun readInt(code: Int): Int {

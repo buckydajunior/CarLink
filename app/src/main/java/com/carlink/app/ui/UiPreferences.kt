@@ -21,6 +21,9 @@ class UiPreferences(context: Context) {
     var renderingMode: RenderingMode
         get() = enumOr(prefs.getString("rendering_mode", null), RenderingMode.LITE)
         set(value) = prefs.edit().putString("rendering_mode", value.name).apply()
+    var automaticTrackControls: Boolean
+        get() = prefs.getBoolean("automatic_track_controls", true)
+        set(value) = prefs.edit().putBoolean("automatic_track_controls", value).apply()
 
     private inline fun <reified T : Enum<T>> enumOr(value: String?, default: T): T =
         value?.let { runCatching { enumValueOf<T>(it) }.getOrNull() } ?: default

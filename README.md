@@ -118,34 +118,60 @@ The regression blocked the old trim path while a codec load was held and passes
 with the nonblocking cache. No blanket startup delay or automatic crash restart
 loop is added. Actual cold connection timing still needs measurement on the unit.
 
-Version 1.3.7 adds an experimental **Settings > Use CarPlay music controls** action.
-The supplied December 14 log contains a live session with media controls registered
-and audio focus granted, but no Next/Previous commands reach either app handler.
-The exact cause remains unproven. The matching Linkswell EventCenter firmware routes
-these keys according to its own selected source and suppresses Android media keys
-for native Radio, Bluetooth and Music sources. Volume uses a separate path.
+Version 1.3.8 automatically checks Linkswell's music source after CarPlay is
+visible, connected and confirmed to be playing with audio focus. It is enabled
+by default, with **Settings > Select CarPlay music controls automatically** to
+turn it off. The supplied December 15 logs show native Radio still selected
+(mode 1), no reverse or Bluetooth call, then an unavailable result before any
+handoff. The matching Launcher APK protects the music-start broadcast; 1.3.7
+could not send it and logged the failure too vaguely. Its source action is superseded.
 
-While parked with CarPlay music playing, tap the action once, return to CarPlay
-and test steering-wheel Next/Previous. It verifies the installed system APK against
-the exact inspected version, reads the native source/reverse/Bluetooth-call state
-through three read-only Binder getters, and rechecks the foreground screen, current
-playing/focused session and call state before sending the OEM third-party music
-handoff. Only known native audio sources are eligible. A source already permitting
-Android media keys is left alone. Read errors, unsupported firmware, AUX/unknown
-sources, calls and reverse block the request. Source snapshots and the result are
-included in **Save log to USB**; save immediately if the buttons still fail.
+The replacement uses EventCenter's exported source-selection service API, pinned
+to the exact inspected system APK/device: only Binder transaction 125 with fixed
+mode 99 (third-party audio). It reads source/reverse/Bluetooth-call status again
+on IO and checks the current playing/focused session, connection, call state and
+foreground lease immediately before dispatch. Already-permitted, unknown and AUX
+sources, calls, reverse, unsupported software and failed checks are left alone.
+There is no broadcast fallback, arbitrary mode cycling, raw CAN/key injection,
+extra permission, service auto-start or audio-focus policy change.
 
-This is an explicit vehicle-test action, not a proven repair or an automatic
-startup/reconnect policy. OEM source changes can release the previous native audio
-source and affect its camera-detection state. The OEM queues its handoff about
-100 ms after receiving the broadcast; it cannot be canceled or rechecked here once
-sent, so a narrow call/reverse transition race remains. Keep calls and camera views
-closed during the parked test. One later status read is not an acknowledgement of
-button delivery. No raw CAN commands, key reinjection, focus reclaim, extra polling
-or service auto-start is added. All file/status work runs only on demand, off the
-UI thread. Synchronous OEM getter calls have no interruptible transaction timeout;
-binding is bounded and cancellation releases the binding. Existing connection,
-focus acquisition and key handling remain unchanged.
+Automatic selection is event-driven, once for each actual music-session identity
+within a connected interval. New songs, pause/resume, focus returns, window returns
+and toggling the option do not rearm a consumed attempt; a new connection/session
+can. Leaving CarPlay, opting out, replacing playback or disconnecting cancels pending
+work, and a canceled worker lease cannot revive. Skips and failures are consumed,
+not retried in a loop. Choosing Radio later is respected. The Application registers
+lifecycle callbacks only; it does not initialize Connection or observe music until
+an actual projection Activity resumes. Music observation starts only while connected.
+Existing metadata/focus events publish read-only readiness outside engine locks,
+coalescing unchanged identities. There is no readiness timer or added USB startup wait.
+
+**Use CarPlay music controls** remains a manual fallback. To test the default
+behavior, install the update, connect and play music in CarPlay, then try steering
+Next/Previous without visiting Settings. Save a connection log immediately if they
+fail. Logs include before/dispatch/after source status, an automatic outcome and a
+fixed error stage/class; raw exception messages and identifiers are not copied.
+Remote failure after dispatch is unconfirmed because the OEM may already have acted.
+
+Radio opening first is a separate OEM boot behavior: EventCenter restores its saved
+source about two seconds after initialization. The supplied factory configuration
+sets **Sys_Last_Mode=1 (Radio)**. Successful selection through this API saves mode 0,
+which may prevent Radio opening first on subsequent cold boots/ACC wakes if Radio
+is not selected afterward. This needs truck verification. No verified user-facing
+'disable Radio at startup' toggle was found in the supplied settings/launcher.
+Autorun navigation, ZLink auto-run and the vehicle's Auto Start/Stop gadget do not
+control this saved-source restore. This APK cannot replace Android's earliest boot
+or launcher screen before Android starts the app.
+
+The source method rejects reverse at entry and takes the NONE/NULL branch that
+releases native callbacks, saves the source and selects OEM audio. It does not
+include the old broadcast handler's standard-audio-manager no-op check. Most logos
+apply it immediately (supplied factory logo 300); 395/396/402 can queue it for up
+to 1.5 seconds. Actual live logo configuration was not exported. Once dispatched
+it cannot be revoked, so a call/reverse transition race remains. Check buttons,
+Radio and camera while parked. A single 300 ms readback is not key acknowledgement.
+Synchronous OEM calls run on IO without interruptible transaction timeouts; binding
+is bounded/scoped. Real vehicle button recovery and timing remain unverified.
 
 Version 1.3.6 adds **Settings > Save log to USB**. Tap it while the problem is
 happening, choose the flash drive in Android's file picker, then tap Save. The app
@@ -441,6 +467,10 @@ Version 1.3.5 reverts this media-key change to 1.3.3 behavior.
 
 ## Version 1.3.7 validation — 2026-12-15
 
+**Source action superseded by 1.3.8:** vehicle logs and the matching Launcher manifest
+show the original music-start broadcast is protected. Status reads worked, but the
+handoff could not be sent by this app. The underlying CarPlay runtime was unaffected.
+
 - December 14's 1.3.6 capture has live media-session/focus evidence and no delivered
   Next/Previous events. Source gating is a candidate from the matching OEM code,
   not a confirmed diagnosis. The new manual action records before/after evidence.
@@ -464,3 +494,29 @@ Version 1.3.5 reverts this media-key change to 1.3.3 behavior.
   a narrow call/reverse transition race remains. Known native source side effects
   and synchronous IO Binder timeout limits are documented above. Physical buttons,
   camera/calls, ignition/replug and timing need vehicle checks. No tag/release published.
+
+
+## Version 1.3.8 validation — 2026-12-15
+
+- December 15 logs establish Radio1 still selected with safe native status, followed
+  by unavailable/no handoff. Matching Launcher protects the 1.3.7 broadcast. Replace
+  that transport with only exported Binder 125/int 99, keeping the exact APK/device pin.
+- Automatic checking is enabled at the user's request, after visible connected music
+  with focus. Event-driven once-per-owner consumption respects later Radio choices;
+  no polling/retry. Idle lifecycle installation does no native/Connection startup work.
+- All four suites passed: 4,291 passed, 2 existing skips, no failures
+  (4,293 total; app 237/core 241/shared 1985/common 1830). 60 added cases cover fixed
+  Binder protocol/attempt uncertainty, fresh native/worker guards, lifecycle leases,
+  idle startup, automatic consumption/cancellation and lock-free read-only signals.
+- Debug, R8 and app lint passed (49 warnings/no errors).
+  Resource collisions 14 reviewed/0 unreviewed. 48 gallery renders cover Settings/log/
+  source-result/auto-off states at three sizes and two themes; four representative
+  images inspected. Previous vendor-library lint findings remain recorded separately.
+- Verified 1.3.8/10308, same V2 update signer and 16 KiB alignment; unchanged permissions,
+  SDKs/ABIs/launcher, 15 native binaries and 59 non-generated assets. Two dex profiles
+  regenerated. APK: 4,366,527 bytes; SHA-256 `f74b0de3c8c9dc3145c71096bf29596e99ad42cdea0801ad99fc557bdd2605f9`.
+- The source API can mutate native audio/camera state and cannot be revoked after
+  dispatch; exceptional logos can queue up to 1.5 seconds. Synchronous IO Binder calls
+  are uninterruptible; binding is bounded. Source 0 persistence may prevent Radio-first,
+  but buttons/Radio/camera, ignition/replug and timing still need truck verification.
+  Prior APKs/mappings retained; no tag or release published.

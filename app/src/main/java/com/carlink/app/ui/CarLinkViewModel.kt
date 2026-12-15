@@ -49,7 +49,7 @@ data class HomeState(val link: LinkState, val usbAttached: Boolean)
 class CarLinkViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application
     private val session = Connection.get(app)
-    internal val trackControls = LinkswellMusicControls(app)
+    internal val trackControls = (app as? com.carlink.app.CarLinkApplication)?.musicControls ?: LinkswellMusicControls(app)
     private val uiPreferences = UiPreferences(app)
     private val store = UnifiedSettingsStore(app)
     private val bars = SystemBarPreferences(app)
@@ -63,6 +63,10 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
     private val _systemBars = MutableStateFlow(bars.load())
     private val _equalizer = MutableStateFlow(EqualizerController.loadSettings(app))
     private val _callEchoCancellation = MutableStateFlow(AirPlayPersistence.loadCallEchoCancellation(app))
+    private val _automaticTrackControls = MutableStateFlow(uiPreferences.automaticTrackControls)
+    internal val automaticTrackControls = _automaticTrackControls.asStateFlow()
+    internal val automaticTrackResult = (app as? com.carlink.app.CarLinkApplication)?.automaticMusicControls?.result
+        ?: MutableStateFlow<com.carlink.app.linkswell.TrackControlResult?>(null).asStateFlow()
 
     val display: StateFlow<DisplayPrefs> = MutableStateFlow(DisplayPrefs(
         uiPreferences.themeMode, uiPreferences.uiProfileMode, uiPreferences.interfaceScale,
@@ -92,6 +96,7 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
     }
 
     init {
+        (app as? com.carlink.app.CarLinkApplication)?.automaticMusicControls?.setEnabled(_automaticTrackControls.value)
         ContextCompat.registerReceiver(app, usbReceiver, android.content.IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
@@ -190,6 +195,12 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
     fun setCallEchoCancellation(enabled: Boolean) {
         AirPlayPersistence.saveCallEchoCancellation(app, enabled)
         _callEchoCancellation.value = enabled
+    }
+
+    fun setAutomaticTrackControls(enabled: Boolean) {
+        uiPreferences.automaticTrackControls = enabled
+        _automaticTrackControls.value = enabled
+        (app as? com.carlink.app.CarLinkApplication)?.automaticMusicControls?.setEnabled(enabled)
     }
 
     private fun saveEqualizer(settings: EqualizerSettings) {
