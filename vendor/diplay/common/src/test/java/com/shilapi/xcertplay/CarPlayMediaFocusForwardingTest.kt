@@ -1,6 +1,7 @@
 package com.shilapi.xcertplay
 
 import android.media.AudioManager
+import android.media.session.MediaSession
 import android.os.Looper
 import android.view.Surface
 import com.shilapi.xcertplay.compat.AudioFocusRequestCompat
@@ -192,6 +193,150 @@ class CarPlayMediaFocusForwardingTest {
         CarPlayMediaKeys.detach(controller)
         shadowOf(Looper.getMainLooper()).idle()
         verify(sink, never()).onMediaAudioFocusChanged(AudioManager.AUDIOFOCUS_GAIN)
+    }
+
+    @Test fun musicSourceQueriesDoNotCreateAMediaSessionOrRequestFocus() {
+        assertNull(CarPlayHostIntegration.musicSourceToken())
+        assertFalse(CarPlayHostIntegration.isCurrentMusicSource(Any()))
+        val controller = mock(CarPlayController::class.java).also(controllers::add)
+        `when`(controller.nowPlayingSnapshot()).thenReturn(CarPlayNowPlaying(title = "Track", playing = true))
+        CarPlayMediaKeys.attach(app, controller)
+        shadowOf(Looper.getMainLooper()).idle()
+        repeat(3) {
+            assertNull(CarPlayHostIntegration.musicSourceToken())
+            assertFalse(CarPlayHostIntegration.isCurrentMusicSource(Any()))
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(ReflectionHelpers.getField<MediaSession?>(CarPlayMediaKeys, "session"))
+        assertNull(ReflectionHelpers.getField<AudioFocusRequestCompat?>(CarPlayMediaKeys, "focusRequest"))
+        assertFalse(ReflectionHelpers.getField(CarPlayMediaKeys, "focusHeld"))
+    }
+
+    @Test fun confirmedPlayingFocusedMusicReturnsOnlyItsExistingSessionIdentity() {
+        val controller = mock(CarPlayController::class.java).also(controllers::add)
+        val sink = spy(AndroidMediaSink()).also(sinks::add)
+        start(controller, sink)
+        publishNowPlaying(controller, CarPlayNowPlaying(title = "Track", elapsedMillis = 1_000, playing = true))
+        val session = ReflectionHelpers.getField<MediaSession>(CarPlayMediaKeys, "session")
+        val request = ReflectionHelpers.getField<AudioFocusRequestCompat>(CarPlayMediaKeys, "focusRequest")
+        repeat(3) {
+            assertSame(session, CarPlayHostIntegration.musicSourceToken())
+            assertTrue(CarPlayHostIntegration.isCurrentMusicSource(session))
+            assertFalse(CarPlayHostIntegration.isCurrentMusicSource(Any()))
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertSame(session, ReflectionHelpers.getField(CarPlayMediaKeys, "session"))
+        assertSame(request, ReflectionHelpers.getField(CarPlayMediaKeys, "focusRequest"))
+        verify(sink, never()).onMediaAudioFocusChanged(anyInt())
+    }
+
+    @Test fun pausedStoppedClosedAndInactiveMusicCannotAuthorizeASourceRequest() {
+        val controller = mock(CarPlayController::class.java).also(controllers::add)
+        val sink = spy(AndroidMediaSink()).also(sinks::add)
+        start(controller, sink)
+        val playing = CarPlayNowPlaying(title = "Track", elapsedMillis = 1_000, playing = true)
+        publishNowPlaying(controller, playing)
+        val token = CarPlayHostIntegration.musicSourceToken()!!
+        publishNowPlaying(controller, playing.copy(playing = false))
+        assertNull(CarPlayHostIntegration.musicSourceToken())
+        assertFalse(CarPlayHostIntegration.isCurrentMusicSource(token))
+        publishNowPlaying(controller, playing)
+        assertSame(token, CarPlayHostIntegration.musicSourceToken())
+        CarPlayMediaKeys.onMediaAudioChanged(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(CarPlayHostIntegration.musicSourceToken())
+        CarPlayMediaKeys.onMediaAudioChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertSame(token, CarPlayHostIntegration.musicSourceToken())
+        `when`(controller.isClosed()).thenReturn(true)
+        assertNull(CarPlayHostIntegration.musicSourceToken())
+        `when`(controller.isClosed()).thenReturn(false)
+        assertSame(token, CarPlayHostIntegration.musicSourceToken())
+        (token as MediaSession).isActive = false
+        assertNull(CarPlayHostIntegration.musicSourceToken())
+    }
+
+    @Test fun unknownOrPausedPlaybackWithoutMetadataCannotUseRendererPresenceAsProofOfMusic() {
+        val controller = mock(CarPlayController::class.java).also(controllers::add)
+        start(controller, spy(AndroidMediaSink()).also(sinks::add))
+        // The stream/AudioTrack exists, but no iPhone playing state has been received.
+        assertTrue(ReflectionHelpers.getField(CarPlayMediaKeys, "mediaAudioActive"))
+        assertTrue(ReflectionHelpers.getField(CarPlayMediaKeys, "focusHeld"))
+        assertNull(CarPlayHostIntegration.musicSourceToken())
+        publishNowPlaying(controller, CarPlayNowPlaying(playing = true))
+        val token = CarPlayHostIntegration.musicSourceToken()!!
+        publishNowPlaying(controller, CarPlayNowPlaying(playing = false))
+        assertNull(CarPlayHostIntegration.musicSourceToken())
+        assertFalse(CarPlayHostIntegration.isCurrentMusicSource(token))
+    }
+
+    @Test fun transientAndPermanentFocusLossRejectTokenWithoutQueryReclaimingFocus() {
+        val controller = mock(CarPlayController::class.java).also(controllers::add)
+        val sink = spy(AndroidMediaSink()).also(sinks::add)
+        val listener = start(controller, sink)
+        publishNowPlaying(controller, CarPlayNowPlaying(title = "Track", playing = true))
+        val token = CarPlayHostIntegration.musicSourceToken()!!
+        listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        clearInvocations(sink)
+        repeat(3) {
+            assertNull(CarPlayHostIntegration.musicSourceToken())
+            assertFalse(CarPlayHostIntegration.isCurrentMusicSource(token))
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        verify(sink, never()).onMediaAudioFocusChanged(AudioManager.AUDIOFOCUS_GAIN)
+        listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertSame(token, CarPlayHostIntegration.musicSourceToken())
+        listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+        clearInvocations(sink)
+        assertNull(CarPlayHostIntegration.musicSourceToken())
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(CarPlayHostIntegration.isCurrentMusicSource(token))
+        verify(sink, never()).onMediaAudioFocusChanged(AudioManager.AUDIOFOCUS_GAIN)
+    }
+
+    @Test fun refusedOrDisabledFocusCannotAuthorizeEvenAnActivePlayingMediaSession() {
+        val audio = shadowOf(app.getSystemService(AudioManager::class.java))
+        for (disabled in listOf(false, true)) {
+            AirPlayPersistence.saveDisableMediaKeyAudioFocus(app, disabled)
+            audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+            val controller = mock(CarPlayController::class.java).also(controllers::add)
+            `when`(controller.nowPlayingSnapshot()).thenReturn(CarPlayNowPlaying(title = "Track", playing = true))
+            CarPlayMediaKeys.attach(app, controller)
+            CarPlayMediaKeys.onMediaAudioChanged(true)
+            shadowOf(Looper.getMainLooper()).idle()
+            val session = ReflectionHelpers.getField<MediaSession>(CarPlayMediaKeys, "session")
+            assertTrue(session.isActive)
+            assertNull(CarPlayHostIntegration.musicSourceToken())
+            assertFalse(CarPlayHostIntegration.isCurrentMusicSource(session))
+            assertFalse(ReflectionHelpers.getField(CarPlayMediaKeys, "focusHeld"))
+            CarPlayMediaKeys.detach(controller)
+        }
+    }
+
+    @Test fun replacedOrDetachedControllerCannotKeepAnOldMusicSourceTokenCurrent() {
+        val first = mock(CarPlayController::class.java).also(controllers::add)
+        start(first, spy(AndroidMediaSink()).also(sinks::add))
+        publishNowPlaying(first, CarPlayNowPlaying(title = "First", playing = true))
+        val firstToken = CarPlayHostIntegration.musicSourceToken()!!
+        val second = mock(CarPlayController::class.java).also(controllers::add)
+        start(second, spy(AndroidMediaSink()).also(sinks::add))
+        publishNowPlaying(second, CarPlayNowPlaying(title = "Second", playing = true))
+        val secondToken = CarPlayHostIntegration.musicSourceToken()!!
+        assertNotSame(firstToken, secondToken)
+        assertFalse(CarPlayHostIntegration.isCurrentMusicSource(firstToken))
+        assertTrue(CarPlayHostIntegration.isCurrentMusicSource(secondToken))
+        CarPlayMediaKeys.detach(first)
+        assertTrue(CarPlayHostIntegration.isCurrentMusicSource(secondToken))
+        CarPlayMediaKeys.detach(second)
+        assertNull(CarPlayHostIntegration.musicSourceToken())
+        assertFalse(CarPlayHostIntegration.isCurrentMusicSource(secondToken))
+    }
+
+    private fun publishNowPlaying(controller: CarPlayController, value: CarPlayNowPlaying) {
+        `when`(controller.nowPlayingSnapshot()).thenReturn(value)
+        CarPlayMediaKeys::class.java.getDeclaredMethod("onNowPlayingChanged", CarPlayController::class.java)
+            .apply { isAccessible = true }.invoke(CarPlayMediaKeys, controller)
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     private fun start(controller: CarPlayController, sink: AndroidMediaSink,

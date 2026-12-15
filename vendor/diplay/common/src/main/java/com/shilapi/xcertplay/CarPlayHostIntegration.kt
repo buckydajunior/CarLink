@@ -107,6 +107,13 @@ object CarPlayHostIntegration {
      */
     fun mediaKeyReport(): List<String> = WheelKeyLog.report(WheelKeyService.connected())
 
+    /** CarLink: observe music ownership for an explicit OEM source request; this never changes focus or keys. */
+    fun musicSourceToken(): Any? = CarPlayMediaKeys.musicSourceToken()
+
+    fun isCurrentMusicSource(token: Any): Boolean = CarPlayMediaKeys.musicSourceToken() === token
+
+    fun isCallActive(context: Context): Boolean = inCall(context)
+
     // ---------------------------------------------------------------- CarLink: session lifecycle
 
     /**

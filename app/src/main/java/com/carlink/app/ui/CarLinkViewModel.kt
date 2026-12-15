@@ -8,6 +8,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.carlink.app.F150Profile
+import com.carlink.app.linkswell.LinkswellMusicControls
 import com.carlink.app.entry.HomeLauncher
 import com.carlink.app.ui.theme.RenderingMode
 import com.carlink.app.ui.theme.RenderingPolicy
@@ -48,6 +49,7 @@ data class HomeState(val link: LinkState, val usbAttached: Boolean)
 class CarLinkViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application
     private val session = Connection.get(app)
+    internal val trackControls = LinkswellMusicControls(app)
     private val uiPreferences = UiPreferences(app)
     private val store = UnifiedSettingsStore(app)
     private val bars = SystemBarPreferences(app)

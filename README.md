@@ -118,6 +118,35 @@ The regression blocked the old trim path while a codec load was held and passes
 with the nonblocking cache. No blanket startup delay or automatic crash restart
 loop is added. Actual cold connection timing still needs measurement on the unit.
 
+Version 1.3.7 adds an experimental **Settings > Use CarPlay music controls** action.
+The supplied December 14 log contains a live session with media controls registered
+and audio focus granted, but no Next/Previous commands reach either app handler.
+The exact cause remains unproven. The matching Linkswell EventCenter firmware routes
+these keys according to its own selected source and suppresses Android media keys
+for native Radio, Bluetooth and Music sources. Volume uses a separate path.
+
+While parked with CarPlay music playing, tap the action once, return to CarPlay
+and test steering-wheel Next/Previous. It verifies the installed system APK against
+the exact inspected version, reads the native source/reverse/Bluetooth-call state
+through three read-only Binder getters, and rechecks the foreground screen, current
+playing/focused session and call state before sending the OEM third-party music
+handoff. Only known native audio sources are eligible. A source already permitting
+Android media keys is left alone. Read errors, unsupported firmware, AUX/unknown
+sources, calls and reverse block the request. Source snapshots and the result are
+included in **Save log to USB**; save immediately if the buttons still fail.
+
+This is an explicit vehicle-test action, not a proven repair or an automatic
+startup/reconnect policy. OEM source changes can release the previous native audio
+source and affect its camera-detection state. The OEM queues its handoff about
+100 ms after receiving the broadcast; it cannot be canceled or rechecked here once
+sent, so a narrow call/reverse transition race remains. Keep calls and camera views
+closed during the parked test. One later status read is not an acknowledgement of
+button delivery. No raw CAN commands, key reinjection, focus reclaim, extra polling
+or service auto-start is added. All file/status work runs only on demand, off the
+UI thread. Synchronous OEM getter calls have no interruptible transaction timeout;
+binding is bounded and cancellation releases the binding. Existing connection,
+focus acquisition and key handling remain unchanged.
+
 Version 1.3.6 adds **Settings > Save log to USB**. Tap it while the problem is
 happening, choose the flash drive in Android's file picker, then tap Save. The app
 captures the log before opening the picker, writes it on a worker and reopens the
@@ -130,8 +159,8 @@ uses access to the document the driver selects; no broad storage permission is a
 Pending captures use unique private filenames and survive picker recreation. External
 picker/share launches wait for resumed export screens and are cancelled when the
 user leaves those screens. Export does no work during startup or normal playback.
-The steering-wheel Next/Previous issue remains unresolved; this update makes its
-failure log easier to retrieve. Media key/focus code still matches 1.3.3 exactly.
+The steering-wheel Next/Previous issue remained unresolved in 1.3.6; that update
+made its failure log easier to retrieve. Its media key/focus code matched 1.3.3 exactly.
 
 Version 1.3.5 restores the media-button behavior from 1.3.3 after the Linkswell
 reported that 1.3.4 lost steering-wheel Next/Previous even on first connection.
@@ -408,3 +437,30 @@ Version 1.3.5 reverts this media-key change to 1.3.3 behavior.
 - Both media runtime files still match1.3.3 exactly. Steering-wheel track routing remains
   unresolved. Actual Linkswell picker/USB-drive saving, ignition/replug/calls and connection
   timing require vehicle checks. No tag/release is published.
+
+
+## Version 1.3.7 validation — 2026-12-15
+
+- December 14's 1.3.6 capture has live media-session/focus evidence and no delivered
+  Next/Previous events. Source gating is a candidate from the matching OEM code,
+  not a confirmed diagnosis. The new manual action records before/after evidence.
+- All four suites passed: 4,231 passed, 2 existing skips, no failures
+  (4,233 total; app 195 / core 241 / shared 1985 / common 1812). Added 79 platform cases
+  cover pinned firmware, exact read-only Binder protocol, malformed/denied/dead/
+  cancelled/late services, scoped cleanup, stale session/screen/call/reverse guards,
+  one-shot/coalesced requests, honest post-send failures and read-only session queries.
+- Existing MediaKeys implementation matches 1.3.3 byte-for-byte after removing only
+  the new read-only getter; HostActivity remains byte-identical. No startup probes,
+  automatic source selection, focus policy changes or raw CAN/key injection.
+- Debug, R8 and app lint passed (48 warnings/no errors).
+  Resource collisions 14 reviewed / 0 unreviewed. Previous shared-library lint findings
+  remain recorded separately, not rerun or suppressed. 36 distinct gallery renders
+  cover Settings/log/source-result states at three sizes and two themes; six inspected.
+- Verified 1.3.7 / 10307, same V2 update certificate and 16 KiB alignment; unchanged
+  permissions/SDKs/ABIs/launcher, 15 native binaries and 59 non-generated assets.
+  Two dex profiles regenerated. APK: 4,366,383 bytes; SHA-256
+  `f0e488dd90045cc9773f08b31c53d7f968093a4f1caa072e15fd762603721280`. Prior APKs and matching mappings retained.
+- OEM queues its source command for 100 ms with no cancellation/recheck after send;
+  a narrow call/reverse transition race remains. Known native source side effects
+  and synchronous IO Binder timeout limits are documented above. Physical buttons,
+  camera/calls, ignition/replug and timing need vehicle checks. No tag/release published.

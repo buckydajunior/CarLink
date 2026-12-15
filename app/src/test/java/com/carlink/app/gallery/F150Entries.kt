@@ -5,6 +5,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.runtime.Composable
 import com.carlink.app.ui.wired.WiredHomeContent
 import com.carlink.app.ui.wired.WiredSettingsContent
+import com.carlink.app.ui.wired.TrackControlsContent
+import com.carlink.app.ui.wired.WiredPage
+import com.carlink.app.linkswell.TrackControlResult
 import com.carlink.app.ui.wired.EqualizerContent
 import com.carlink.app.ui.wired.CallAudioContent
 import com.carlink.app.ui.LogExportStage
@@ -31,6 +34,8 @@ fun f150Entries() = listOf(
     },
     GalleryEntry("settings") { WiredSettingsContent(180) },
     GalleryEntry("settings-bars") { WiredSettingsContent(180, bars = SystemBarVisibility(true, true)) },
+    GalleryEntry("track-requested") { WiredPage { TrackControlsContent(TrackControlResult.REQUESTED) } },
+    GalleryEntry("track-unavailable") { WiredPage { TrackControlsContent(TrackControlResult.UNAVAILABLE) } },
     GalleryEntry("log-saving") { WiredSettingsContent(180, logExport = LogExportUiState(LogExportStage.SAVING,
         "Saving and checking the file. Keep the flash drive plugged in…")) },
     GalleryEntry("log-saved") { WiredSettingsContent(180, logExport = LogExportUiState(LogExportStage.SAVED,

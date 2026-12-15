@@ -436,6 +436,13 @@ internal object CarPlayMediaKeys {
         WheelKeyLog.note("media key $source not used by CarPlay")
     }
 
+    /** Read-only identity for a live, playing, focused music session; never requests focus. */
+    @Synchronized
+    internal fun musicSourceToken(): Any? {
+        if (controller?.isClosed() != false || !mediaAudioActive || !focusHeld || transientFocusInterrupted) return null
+        return session?.takeIf { nowPlaying.playing && it.isActive }
+    }
+
     /** A steering-wheel media key captured outside the Android key stream (Geely/Lynk). */
     internal fun onExternalMediaKey(index: Int) = send(index, "geely-wheel")
 

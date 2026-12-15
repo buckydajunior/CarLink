@@ -89,7 +89,7 @@ fun WiredSettingsScreen(vm: CarLinkViewModel, logExport: LogExportViewModel, onB
     val export by logExport.ui.collectAsStateWithLifecycle()
     WiredSettingsContent(width, vm::setCarPlayWidth, onBack, onAbout, logExport::share,
         bars, vm::showStatusBar, vm::showBottomBar, equalizer.enabled, onEqualizer, onCallAudio,
-        logExport::saveToUsb, export)
+        logExport::saveToUsb, export, trackControls = { TrackControlsPanel(vm.trackControls) })
 }
 
 @Composable
@@ -107,6 +107,7 @@ fun WiredSettingsContent(
     onCallAudio: () -> Unit = {},
     onSaveLog: () -> Unit = {},
     logExport: LogExportUiState = LogExportUiState(),
+    trackControls: @Composable () -> Unit = { TrackControlsContent() },
 ) {
     val labels = listOf(
         R.string.carlink_f150_size_standard, R.string.carlink_f150_size_large,
@@ -116,6 +117,8 @@ fun WiredSettingsContent(
         WiredBackButton(onBack)
         Spacer(Modifier.height(24.dp))
         LogExportActions(logExport, onSaveLog, onShareLog)
+        Spacer(Modifier.height(24.dp))
+        trackControls()
         Spacer(Modifier.height(24.dp))
         Text(stringResource(R.string.carlink_f150_tablet_bars), style = MaterialTheme.typography.headlineMedium)
         Text(stringResource(R.string.carlink_f150_bars_body), Modifier.padding(vertical = 16.dp),
