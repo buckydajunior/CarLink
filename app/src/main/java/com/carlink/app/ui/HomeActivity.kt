@@ -49,10 +49,13 @@ class HomeActivity : ComponentActivity() {
         if (ready) return
         ready = true
         enableEdgeToEdge()
+        if (savedInstanceState?.getBoolean(STATE_HOME_CHOICE) == true) vm.suppressAutomaticProjectionForHome()
         if (savedInstanceState?.getBoolean(STATE_USB_STARTUP) == true) vm.requestUsbStartupProjection()
         // Android can retain the original launch extras after recreation. The saved pending
         // flag is authoritative then; only a genuinely new intent may arm another handoff.
-        if (savedInstanceState == null || newIntentBeforeSetup) consumeLaunchIntent(intent)
+        if (savedInstanceState == null || newIntentBeforeSetup) {
+            consumeLaunchIntent(intent, initialHome = savedInstanceState == null && !newIntentBeforeSetup)
+        }
         setContent {
             val display by vm.display.collectAsStateWithLifecycle()
             val profile = remember(display.uiProfileMode) { UiProfileDetector.detect(this, display.uiProfileMode) }
@@ -123,8 +126,12 @@ class HomeActivity : ComponentActivity() {
     private fun exitToCarHome() {
         vm.cancelAutomaticProjection()
         HomeLauncher.homeStopped(this)
-        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { startActivity(home) }.onFailure { moveTaskToBack(true) }
+        if (!com.carlink.app.launcher.LauncherAccess.openFactoryHome(this) &&
+            !com.carlink.app.launcher.LauncherAccess.openHomeSettings(this)) {
+            android.widget.Toast.makeText(this, R.string.carlink_f150_home_settings_unavailable,
+                android.widget.Toast.LENGTH_LONG).show()
+            moveTaskToBack(true)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -134,18 +141,23 @@ class HomeActivity : ComponentActivity() {
         else newIntentBeforeSetup = true
     }
 
-    /** The car tile overrides a pending startup handoff; USB markers are consumed once. */
-    private fun consumeLaunchIntent(intent: Intent) {
+    /** Explicit car Settings and Android Home routes override same-intent USB markers. */
+    private fun consumeLaunchIntent(intent: Intent, initialHome: Boolean = false) {
         val settings = intent.getStringExtra("page") == PAGE_SETTINGS
         val usbStartup = intent.getBooleanExtra(EXTRA_USB_STARTUP, false)
         intent.removeExtra("page")
         intent.removeExtra(EXTRA_USB_STARTUP)
         if (settings) vm.openSettingsFromCar()
-        else if (usbStartup) vm.requestUsbStartupProjection()
+        else if (com.carlink.app.launcher.LauncherAccess.isHomeIntent(intent)) {
+            vm.openClockFromLauncher(suppressProjection = !initialHome)
+            logExport.onRouteShown(Route.HOME)
+        }
+        else if (usbStartup) vm.requestUsbStartupProjection(fromUsbIntent = true)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         if (ready) outState.putBoolean(STATE_USB_STARTUP, vm.usbStartupPending)
+        if (ready) outState.putBoolean(STATE_HOME_CHOICE, vm.launcherHomeRequested)
         super.onSaveInstanceState(outState)
     }
 
@@ -161,6 +173,7 @@ class HomeActivity : ComponentActivity() {
         fun usbStartupIntent(context: Context): Intent = intent(context).putExtra(EXTRA_USB_STARTUP, true)
         private const val EXTRA_USB_STARTUP = "com.carlink.app.USB_STARTUP"
         private const val STATE_USB_STARTUP = "pending_usb_projection"
+        private const val STATE_HOME_CHOICE = "launcher_home_requested"
 
         /** DiPlay's page name for its settings, also used by CarPlay's "CarLink settings" menu button. */
         private const val PAGE_SETTINGS = "settings"

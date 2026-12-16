@@ -82,7 +82,7 @@ fun WiredHomeContent(
 
 @Composable
 fun WiredSettingsScreen(vm: CarLinkViewModel, logExport: LogExportViewModel, onBack: () -> Unit, onAbout: () -> Unit, onEqualizer: () -> Unit,
-    onCallAudio: () -> Unit) {
+    onCallAudio: () -> Unit, onFactoryHome: () -> Unit) {
     val width by vm.carPlayWidth.collectAsStateWithLifecycle()
     val bars by vm.systemBars.collectAsStateWithLifecycle()
     val equalizer by vm.equalizer.collectAsStateWithLifecycle()
@@ -91,7 +91,7 @@ fun WiredSettingsScreen(vm: CarLinkViewModel, logExport: LogExportViewModel, onB
     val automaticResult by vm.automaticTrackResult.collectAsStateWithLifecycle()
     WiredSettingsContent(width, vm::setCarPlayWidth, onBack, onAbout, logExport::share,
         bars, vm::showStatusBar, vm::showBottomBar, equalizer.enabled, onEqualizer, onCallAudio,
-        logExport::saveToUsb, export, trackControls = {
+        logExport::saveToUsb, export, launcher = { LauncherPanel(onFactoryHome) }, trackControls = {
             TrackControlsPanel(vm.trackControls, automatic, vm::setAutomaticTrackControls, automaticResult)
         })
 }
@@ -111,6 +111,7 @@ fun WiredSettingsContent(
     onCallAudio: () -> Unit = {},
     onSaveLog: () -> Unit = {},
     logExport: LogExportUiState = LogExportUiState(),
+    launcher: @Composable () -> Unit = { LauncherContent() },
     trackControls: @Composable () -> Unit = { TrackControlsContent() },
 ) {
     val labels = listOf(
@@ -121,6 +122,8 @@ fun WiredSettingsContent(
         WiredBackButton(onBack)
         Spacer(Modifier.height(24.dp))
         LogExportActions(logExport, onSaveLog, onShareLog)
+        Spacer(Modifier.height(24.dp))
+        launcher()
         Spacer(Modifier.height(24.dp))
         trackControls()
         Spacer(Modifier.height(24.dp))

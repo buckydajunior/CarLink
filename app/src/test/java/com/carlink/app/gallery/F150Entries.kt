@@ -7,6 +7,8 @@ import com.carlink.app.ui.wired.WiredHomeContent
 import com.carlink.app.ui.wired.WiredSettingsContent
 import com.carlink.app.ui.wired.TrackControlsContent
 import com.carlink.app.ui.wired.WiredPage
+import com.carlink.app.ui.wired.LauncherContent
+import com.carlink.app.launcher.HomeSelection
 import com.carlink.app.linkswell.TrackControlResult
 import com.carlink.app.ui.wired.EqualizerContent
 import com.carlink.app.ui.wired.CallAudioContent
@@ -34,6 +36,9 @@ fun f150Entries() = listOf(
     },
     GalleryEntry("settings") { WiredSettingsContent(180) },
     GalleryEntry("settings-bars") { WiredSettingsContent(180, bars = SystemBarVisibility(true, true)) },
+    GalleryEntry("launcher-selected") { WiredPage { LauncherContent(HomeSelection.OUR_APP) } },
+    GalleryEntry("launcher-other") { WiredPage { LauncherContent(HomeSelection.OTHER) } },
+    GalleryEntry("launcher-unavailable") { WiredPage { LauncherContent(HomeSelection.UNAVAILABLE) } },
     GalleryEntry("track-requested") { WiredPage { TrackControlsContent(TrackControlResult.REQUESTED) } },
     GalleryEntry("track-unavailable") { WiredPage { TrackControlsContent(TrackControlResult.UNAVAILABLE) } },
     GalleryEntry("track-not-confirmed") { WiredPage { TrackControlsContent(TrackControlResult.NOT_CONFIRMED) } },

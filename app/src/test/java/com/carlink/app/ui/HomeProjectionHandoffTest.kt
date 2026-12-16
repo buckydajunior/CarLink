@@ -7,10 +7,15 @@ import android.content.Intent
 import android.os.Looper
 import android.os.Bundle
 import android.os.UserManager
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.Lifecycle
 import com.carlink.app.entry.HomeLauncher
+import com.carlink.app.launcher.LauncherAccess
 import com.carlink.app.CarLinkApplication
+import com.carlink.app.R
 import com.carlink.app.ui.theme.RenderingMode
 import com.carlink.core.connection.AdapterEvent
 import com.carlink.core.connection.Connection
@@ -56,6 +61,7 @@ class HomeProjectionHandoffTest {
     private lateinit var session: SessionManager
     private lateinit var engineEvents: (AdapterEvent) -> Unit
     private var starts = 0
+    private var stops = 0
     private var engineRunning = false
     private val activities = mutableListOf<ActivityController<HomeActivity>>()
     private lateinit var hostRegistry: Any
@@ -80,7 +86,7 @@ class HomeProjectionHandoffTest {
                     engineRunning = true
                     engineEvents = listener
                 }
-                override fun stop(onStopped: () -> Unit) { engineRunning = false; onStopped() }
+                override fun stop(onStopped: () -> Unit) { stops++; engineRunning = false; onStopped() }
             },
             environment = object : SessionManager.Environment {
                 override fun preflight(request: SessionRequest) = emptyList<com.carlink.core.connection.Problem>()
@@ -121,6 +127,8 @@ class HomeProjectionHandoffTest {
         Robolectric.buildActivity(HomeActivity::class.java,
             if (usbStartup) HomeActivity.usbStartupIntent(app) else HomeActivity.intent(app))
             .also(activities::add).create().start().visible()
+    private fun launcherIntent(): Intent = HomeActivity.intent(app)
+        .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
     private fun vm(activity: HomeActivity) = ViewModelProvider(activity)[CarLinkViewModel::class.java].also {
         assertSame("The ViewModel must use this test's current Application", app, it.getApplication<Application>())
     }
@@ -136,6 +144,8 @@ class HomeProjectionHandoffTest {
         while (true) add(shadow.nextStartedActivity ?: break)
     }
     private fun projections() = launches().filter { it.component?.className == CarPlayHostActivity::class.java.name }
+    private fun descendants(view: View): List<View> = listOf(view) +
+        if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
 
     @Test fun aPreparedLogCannotOpenThePickerBehindAStoppedHome() {
         val controller = home(usbStartup = false)
@@ -271,6 +281,241 @@ class HomeProjectionHandoffTest {
         assertTrue(projections().isEmpty())
     }
 
+    @Test fun anInitialAndroidHomeIntentShowsTheClockAndPreservesTheLiveProjectionSession() {
+        connected()
+        val originalStarts = starts
+        val originalStops = stops
+        val controller = Robolectric.buildActivity(HomeActivity::class.java, launcherIntent())
+            .also(activities::add).create().start().visible()
+        readyHome(controller)
+        val model = vm(controller.get())
+        assertNull("The rendered clock entry has been acknowledged", model.entryRequests.value)
+        assertTrue(model.isHomeRouteVisible)
+        assertFalse("An initial launcher start must allow a later phone-startup handoff", model.launcherHomeRequested)
+        assertFalse(model.usbStartupPending)
+        assertTrue(projections().isEmpty())
+        assertTrue(engineRunning)
+        assertTrue(CarPlayHostIntegration.hasSession())
+        assertEquals(originalStarts, starts)
+        assertEquals(originalStops, stops)
+    }
+
+    @Test fun anInitialClockFrameDoesNotBlockTheAlreadyPluggedPhoneStartupHandoff() {
+        connected()
+        val originalStarts = starts
+        val originalStops = stops
+        val controller = Robolectric.buildActivity(HomeActivity::class.java, launcherIntent())
+            .also(activities::add).create().start().visible()
+        readyHome(controller)
+        assertTrue(vm(controller.get()).isHomeRouteVisible)
+        assertNull(vm(controller.get()).entryRequests.value)
+        assertTrue(projections().isEmpty())
+        HomeLauncher.openProjection(app); idle()
+        assertEquals(1, projections().size)
+        assertEquals(originalStarts, starts)
+        assertEquals(originalStops, stops)
+    }
+
+    @Test fun aNewAndroidHomeIntentCancelsARealPendingUsbStartupHandoff() {
+        val controller = home()
+        readyHome(controller)
+        val model = vm(controller.get())
+        assertTrue(model.usbStartupPending)
+        val originalStarts = starts
+        val originalStops = stops
+        controller.newIntent(launcherIntent())
+        assertEquals(Route.HOME, model.entryRequests.value?.route)
+        idle()
+        assertNull(model.entryRequests.value)
+        assertTrue(model.launcherHomeRequested)
+        assertFalse(model.usbStartupPending)
+        connected()
+        HomeLauncher.openProjection(app); idle()
+        assertTrue(model.isHomeRouteVisible)
+        assertTrue(projections().isEmpty())
+        assertEquals(originalStarts, starts)
+        assertEquals(originalStops, stops)
+        assertTrue(engineRunning)
+    }
+
+    @Test fun theLatestHomeIntentWinsOverCarSettingsAndAStaleSettingsFrame() {
+        connected()
+        val controller = home(usbStartup = false)
+        readyHome(controller)
+        val originalStarts = starts
+        val originalStops = stops
+        controller.pause(); idle()
+        controller.newIntent(HomeActivity.carSettingsIntent(app))
+        controller.newIntent(launcherIntent())
+        val model = vm(controller.get())
+        assertEquals(EntryRequest(2L, Route.HOME), model.entryRequests.value)
+        model.onRouteRendered(Route.SETTINGS) // Old Compose frame before the latest entry effect.
+        assertTrue("A stale Settings frame must not undo the pending Home route", model.isHomeRouteVisible)
+        HomeLauncher.openProjection(app)
+        assertFalse(model.usbStartupPending)
+        controller.resume(); idle()
+        assertTrue(model.isHomeRouteVisible)
+        assertTrue(projections().isEmpty())
+        assertEquals(originalStarts, starts)
+        assertEquals(originalStops, stops)
+    }
+
+    @Test fun theLatestCarSettingsIntentWinsOverHomeAndAStaleClockFrame() {
+        connected()
+        val controller = home(usbStartup = false)
+        readyHome(controller)
+        controller.pause(); idle()
+        controller.newIntent(launcherIntent())
+        controller.newIntent(HomeActivity.carSettingsIntent(app))
+        val model = vm(controller.get())
+        assertEquals(EntryRequest(2L, Route.SETTINGS), model.entryRequests.value)
+        model.onRouteRendered(Route.HOME)
+        assertFalse(model.isHomeRouteVisible)
+        HomeLauncher.openProjection(app)
+        assertFalse(model.usbStartupPending)
+        controller.resume(); idle()
+        assertFalse(model.isHomeRouteVisible)
+        assertTrue(projections().isEmpty())
+    }
+
+    @Test fun anAndroidHomeIntentOverridesEvenAConflictingUsbStartupMarker() {
+        connected()
+        val intent = HomeActivity.usbStartupIntent(app).setAction(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_HOME)
+        val controller = Robolectric.buildActivity(HomeActivity::class.java, intent)
+            .also(activities::add).create().start().visible()
+        readyHome(controller)
+        assertNull(vm(controller.get()).entryRequests.value)
+        assertTrue(vm(controller.get()).isHomeRouteVisible)
+        assertFalse(vm(controller.get()).launcherHomeRequested)
+        assertFalse(vm(controller.get()).usbStartupPending)
+        assertFalse(controller.get().intent.hasExtra("com.carlink.app.USB_STARTUP"))
+        assertTrue(projections().isEmpty())
+    }
+
+    @Test fun theClockChoiceSurvivesRecreationButAGenuinelyNewUsbIntentCanRearmProjection() {
+        connected()
+        val controller = Robolectric.buildActivity(HomeActivity::class.java, launcherIntent())
+            .also(activities::add).create().start().visible()
+        readyHome(controller)
+        controller.newIntent(launcherIntent()); idle() // A real Home press, not initial boot entry.
+        controller.recreate(); idle()
+        assertTrue(vm(controller.get()).launcherHomeRequested)
+        HomeLauncher.openProjection(app); idle()
+        assertFalse(vm(controller.get()).usbStartupPending)
+        assertTrue(projections().isEmpty())
+        controller.newIntent(HomeActivity.usbStartupIntent(app)); idle()
+        assertFalse(vm(controller.get()).launcherHomeRequested)
+        assertEquals(1, projections().size)
+        assertEquals(1, starts)
+    }
+
+    @Test fun aStaleOriginalHomeIntentCannotCancelAGenuinelySavedUsbPendingFlag() {
+        connected()
+        val first = Robolectric.buildActivity(HomeActivity::class.java, launcherIntent())
+            .also(activities::add).create().start().visible()
+        readyHome(first)
+        first.pause(); idle()
+        first.newIntent(HomeActivity.usbStartupIntent(app))
+        assertTrue(vm(first.get()).usbStartupPending)
+        assertFalse(vm(first.get()).launcherHomeRequested)
+        val state = Bundle()
+        first.saveInstanceState(state).stop().destroy()
+        activities.remove(first)
+        // Android can recreate with the old launch intent; the saved one-shot is authoritative.
+        val restored = Robolectric.buildActivity(HomeActivity::class.java, launcherIntent())
+            .also(activities::add).create(state).start().visible()
+        assertTrue(vm(restored.get()).usbStartupPending)
+        assertFalse(vm(restored.get()).launcherHomeRequested)
+        readyHome(restored)
+        assertEquals(1, projections().size)
+        assertEquals(1, starts)
+    }
+
+    @Test fun aLockedHomeConsumesOnlyTheLatestAndroidHomeIntentAfterUnlock() {
+        shadowOf(app.getSystemService(UserManager::class.java)).setUserUnlocked(false)
+        val controller = home()
+        controller.resume()
+        controller.newIntent(HomeActivity.carSettingsIntent(app))
+        controller.newIntent(launcherIntent()); idle()
+        val lazyVm = ReflectionHelpers.getField<Lazy<CarLinkViewModel>>(controller.get(), "vm\$delegate")
+        assertFalse(lazyVm.isInitialized())
+        shadowOf(app.getSystemService(UserManager::class.java)).setUserUnlocked(true)
+        app.sendBroadcast(Intent(Intent.ACTION_USER_UNLOCKED)); idle()
+        assertTrue(lazyVm.isInitialized())
+        val model = vm(controller.get())
+        assertNull(model.entryRequests.value)
+        assertTrue(model.isHomeRouteVisible)
+        assertTrue(model.launcherHomeRequested)
+        assertFalse(model.usbStartupPending)
+        connected()
+        assertTrue(projections().isEmpty())
+    }
+
+    @Test fun anAndroidHomeIntentDiscardsALogPickerQueuedWhileSettingsIsPaused() {
+        val controller = home(usbStartup = false)
+        readyHome(controller)
+        controller.newIntent(HomeActivity.carSettingsIntent(app)); idle()
+        val worker = QueuedLogWorker()
+        val export = exportVm(controller.get()).apply { workerDispatcher = worker }
+        controller.pause(); idle()
+        export.saveToUsb()
+        worker.completeNext(); idle()
+        assertEquals(LogExportStage.CHOOSING, export.ui.value.stage)
+        assertNotNull(export.requests.value)
+        assertNull(shadowOf(controller.get()).peekNextStartedActivityForResult())
+        controller.newIntent(launcherIntent())
+        assertNull(export.requests.value)
+        assertEquals(LogExportStage.IDLE, export.ui.value.stage)
+        controller.resume(); idle()
+        assertTrue(vm(controller.get()).isHomeRouteVisible)
+        assertNull("Returning Home must not open the old Settings picker", shadowOf(controller.get()).peekNextStartedActivityForResult())
+    }
+
+    @Test fun navigationAcknowledgementIsOneShotAndCannotConsumeANewerDestination() {
+        val controller = home(usbStartup = false)
+        val model = vm(controller.get())
+        model.openSettingsFromCar()
+        val first = model.entryRequests.value!!
+        assertEquals(EntryRequest(1L, Route.SETTINGS), first)
+        assertTrue(model.takeEntryRequest(first))
+        assertFalse(model.takeEntryRequest(first))
+        assertNull(model.entryRequests.value)
+        model.openClockFromLauncher()
+        val oldHome = model.entryRequests.value!!
+        assertEquals(EntryRequest(2L, Route.HOME), oldHome)
+        model.openSettingsFromCar()
+        val latest = model.entryRequests.value!!
+        assertEquals(EntryRequest(3L, Route.SETTINGS), latest)
+        assertFalse(model.takeEntryRequest(oldHome))
+        assertFalse(model.takeEntryRequest(first))
+        assertEquals(latest, model.entryRequests.value)
+        assertTrue(model.takeEntryRequest(latest))
+        model.openClockFromLauncher()
+        val next = model.entryRequests.value!!
+        assertEquals(EntryRequest(4L, Route.HOME), next)
+        assertTrue(model.takeEntryRequest(next))
+        assertNull(model.entryRequests.value)
+    }
+
+    @Test fun anAcknowledgedHomeEntryDoesNotReplayOverUserSettingsAfterRecreation() {
+        val controller = home(usbStartup = false)
+        readyHome(controller)
+        controller.newIntent(launcherIntent()); idle()
+        val model = vm(controller.get())
+        assertNull("Compose must consume the Home request once", model.entryRequests.value)
+        assertTrue(model.isHomeRouteVisible)
+        val settings = descendants(controller.get().window.decorView).filterIsInstance<Button>()
+            .single { it.text == app.getString(R.string.carlink_f150_settings) }
+        assertTrue(settings.performClick()); idle()
+        assertFalse("Use the actual native button to update Compose's saved route", model.isHomeRouteVisible)
+        assertNull(model.entryRequests.value)
+        controller.recreate(); idle()
+        assertFalse("The consumed Home request must not overwrite restored Settings", vm(controller.get()).isHomeRouteVisible)
+        assertNull(vm(controller.get()).entryRequests.value)
+        assertTrue(projections().isEmpty())
+    }
+
     @Test fun navigatingToAnySettingsPageCancelsThePendingStartupHandoff() {
         val controller = home()
         readyHome(controller)
@@ -293,7 +538,8 @@ class HomeProjectionHandoffTest {
         controller.newIntent(HomeActivity.carSettingsIntent(app))
         HomeLauncher.openProjection(app) // Before a Compose frame can render Settings.
         assertFalse(vm(controller.get()).usbStartupPending)
-        assertEquals(1L, vm(controller.get()).settingsRequests.value)
+        assertEquals(1L, vm(controller.get()).entryRequests.value?.sequence)
+        assertEquals(Route.SETTINGS, vm(controller.get()).entryRequests.value?.route)
         controller.resume(); idle()
         assertTrue(projections().isEmpty())
     }
@@ -322,7 +568,8 @@ class HomeProjectionHandoffTest {
         val controller = home()
         readyHome(controller)
         ReflectionHelpers.callInstanceMethod<Unit>(controller.get(), "exitToCarHome")
-        assertTrue(launches().any { it.action == Intent.ACTION_MAIN && it.hasCategory(Intent.CATEGORY_HOME) })
+        assertTrue(launches().any { it.action == Intent.ACTION_MAIN && it.component == LauncherAccess.factoryHome &&
+            it.hasCategory(Intent.CATEGORY_LAUNCHER) && !it.hasCategory(Intent.CATEGORY_HOME) })
         connected()
         assertTrue(projections().isEmpty())
     }
@@ -359,7 +606,8 @@ class HomeProjectionHandoffTest {
         shadowOf(app.getSystemService(UserManager::class.java)).setUserUnlocked(true)
         app.sendBroadcast(Intent(Intent.ACTION_USER_UNLOCKED)); idle()
         assertTrue(lazyVm.isInitialized())
-        assertEquals(1L, vm(controller.get()).settingsRequests.value)
+        assertNull(vm(controller.get()).entryRequests.value)
+        assertFalse(vm(controller.get()).isHomeRouteVisible)
         connected()
         assertTrue(projections().isEmpty())
     }

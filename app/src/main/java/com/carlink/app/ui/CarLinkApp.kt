@@ -39,8 +39,14 @@ fun CarLinkApp(vm: CarLinkViewModel, logExport: LogExportViewModel, onExitToCarH
             }
         }
     }
-    val requests by vm.settingsRequests.collectAsStateWithLifecycle()
-    LaunchedEffect(requests) { if (requests > 0) { route = Route.SETTINGS; fromCar = true } }
+    val request by vm.entryRequests.collectAsStateWithLifecycle()
+    LaunchedEffect(request) {
+        request?.takeIf { vm.takeEntryRequest(it) }?.let {
+            route = it.route
+            fromCar = it.route == Route.SETTINGS
+            logExport.onRouteShown(it.route)
+        }
+    }
     val navigate: (Route) -> Unit = { next ->
         vm.onRouteShown(next)
         logExport.onRouteShown(next)
@@ -69,7 +75,8 @@ fun CarLinkApp(vm: CarLinkViewModel, logExport: LogExportViewModel, onExitToCarH
     when (route) {
         Route.HOME -> WiredHomeScreen(vm, navigate)
         Route.SETTINGS -> WiredSettingsScreen(vm, logExport, onBack = back, onAbout = { navigate(Route.ABOUT) },
-            onEqualizer = { navigate(Route.EQUALIZER) }, onCallAudio = { navigate(Route.CALL_AUDIO) })
+            onEqualizer = { navigate(Route.EQUALIZER) }, onCallAudio = { navigate(Route.CALL_AUDIO) },
+            onFactoryHome = onExitToCarHome)
         Route.EQUALIZER -> EqualizerScreen(vm, onBack = back)
         Route.CALL_AUDIO -> CallAudioScreen(vm, logExport, onBack = back)
         Route.ABOUT -> AboutScreen(onBack = back)

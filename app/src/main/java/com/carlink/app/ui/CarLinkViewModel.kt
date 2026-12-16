@@ -44,6 +44,7 @@ data class DisplayPrefs(
 )
 
 data class HomeState(val link: LinkState, val usbAttached: Boolean)
+data class EntryRequest(val sequence: Long, val route: Route)
 
 /** USB status and the small set of preferences exposed by this truck's receiver. */
 class CarLinkViewModel(application: Application) : AndroidViewModel(application) {
@@ -56,10 +57,13 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
     private val _usbAttached = MutableStateFlow(UsbWatcher.get(app).hasIphone())
     private val _permissionsNeeded = MutableStateFlow(missingPermissions().isNotEmpty())
     private val _carPlayWidth = MutableStateFlow(AirPlayPersistence.loadWidthPhysicalMm(app))
-    private val _settingsRequests = MutableStateFlow(0L)
+    private val _entryRequests = MutableStateFlow<EntryRequest?>(null)
+    private var entrySequence = 0L
     private val _usbStartupPending = MutableStateFlow(false)
+    internal var launcherHomeRequested = false
+        private set
     private val _visibleRoute = MutableStateFlow<Route?>(null)
-    private var awaitingCarSettingsFrame = false
+    private var pendingEntryRoute: Route? = null
     private val _systemBars = MutableStateFlow(bars.load())
     private val _equalizer = MutableStateFlow(EqualizerController.loadSettings(app))
     private val _callEchoCancellation = MutableStateFlow(AirPlayPersistence.loadCallEchoCancellation(app))
@@ -78,7 +82,7 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.Eagerly, HomeState(link.value, _usbAttached.value))
     val permissionsNeeded: StateFlow<Boolean> = _permissionsNeeded.asStateFlow()
     val carPlayWidth: StateFlow<Int> = _carPlayWidth.asStateFlow()
-    val settingsRequests: StateFlow<Long> = _settingsRequests.asStateFlow()
+    val entryRequests = _entryRequests.asStateFlow()
     val systemBars = _systemBars.asStateFlow()
     val equalizer = _equalizer.asStateFlow()
     val callEchoCancellation = _callEchoCancellation.asStateFlow()
@@ -105,31 +109,56 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() { app.unregisterReceiver(usbReceiver) }
 
-    fun connectUsb() = session.connectUsb()
-    fun retry() = session.retry()
+    fun connectUsb() { launcherHomeRequested = false; session.connectUsb() }
+    fun retry() { launcherHomeRequested = false; session.retry() }
     fun disconnect() { cancelAutomaticProjection(); session.disconnect() }
     fun openSettingsFromCar() {
-        awaitingCarSettingsFrame = true
+        pendingEntryRoute = Route.SETTINGS
         onRouteShown(Route.SETTINGS)
-        _settingsRequests.value++
+        requestEntry(Route.SETTINGS)
     }
 
-    internal fun requestUsbStartupProjection() {
+    internal fun openClockFromLauncher(suppressProjection: Boolean = true) {
+        pendingEntryRoute = Route.HOME
+        if (suppressProjection) suppressAutomaticProjectionForHome()
+        else cancelAutomaticProjection() // Initial default-Home startup may still auto-open a found phone.
+        onRouteShown(Route.HOME)
+        requestEntry(Route.HOME)
+    }
+
+    private fun requestEntry(route: Route) {
+        _entryRequests.value = EntryRequest(++entrySequence, route)
+    }
+
+    internal fun takeEntryRequest(request: EntryRequest): Boolean {
+        if (_entryRequests.value != request) return false
+        _entryRequests.value = null
+        return true
+    }
+
+    internal fun requestUsbStartupProjection(fromUsbIntent: Boolean = false) {
+        if (fromUsbIntent) launcherHomeRequested = false
+        if (launcherHomeRequested) return
         if (_visibleRoute.value == null || _visibleRoute.value == Route.HOME) _usbStartupPending.value = true
+    }
+
+    internal fun suppressAutomaticProjectionForHome() {
+        launcherHomeRequested = true
+        cancelAutomaticProjection()
     }
 
     internal fun cancelAutomaticProjection() { _usbStartupPending.value = false }
 
     internal fun onRouteShown(route: Route) {
-        // An old HOME SideEffect can precede the Settings navigation effect. Keep the
-        // driver's requested route authoritative until Settings has actually rendered.
-        if (awaitingCarSettingsFrame && route != Route.SETTINGS) return
+        // An old frame can precede a car-Settings or Android-Home navigation effect.
+        // Keep the latest requested destination authoritative until its frame renders.
+        if (pendingEntryRoute != null && route != pendingEntryRoute) return
         _visibleRoute.value = route
         if (route != Route.HOME) cancelAutomaticProjection()
     }
 
     internal fun onRouteRendered(route: Route) {
-        if (route == Route.SETTINGS) awaitingCarSettingsFrame = false
+        if (route == pendingEntryRoute) pendingEntryRoute = null
         onRouteShown(route)
     }
 

@@ -7,8 +7,9 @@ Plug an iPhone into the Linkswell USB data port. The app connects automatically,
 wizard, wireless setup or phone switching. Home and the USB connection screen share a large local
 clock, date and live connection status. The clock follows the tablet's 12/24-hour setting, updates
 once per minute and never delays automatic projection. There is no logo or animated loading loop.
-The app has one launcher icon and one visible recent-apps card. Projection keeps its own hidden
-task so opening Settings preserves the running phone connection; Open CarPlay returns to it.
+The app has one launcher icon. Projection keeps its own hidden task, so opening Settings
+preserves the phone connection without adding a second Recents card; Open CarPlay returns to it.
+When selected as default Home, Android can omit the clock from Recents as it does other launchers.
 
 Settings has independent tablet status-bar and bottom-bar/dock switches (either, both or neither),
 a ten-band music equalizer, call echo control, larger projected CarPlay icon presets, connection-log export, source
@@ -117,6 +118,39 @@ a probe completed after a trim cannot repopulate the retired cache generation.
 The regression blocked the old trim path while a codec load was held and passes
 with the nonblocking cache. No blanket startup delay or automatic crash restart
 loop is added. Actual cold connection timing still needs measurement on the unit.
+
+Version 1.3.9 lets the existing clock Activity be selected as Android's Home app.
+Install the update, open **Settings > Choose Home app**, then choose **F-150 CarPlay**
+in Android's Home app list (choose **Always** if prompted). This opens Android's
+[Home selection settings](https://developer.android.com/reference/android/provider/Settings#ACTION_HOME_SETTINGS);
+the APK does not silently change the preferred app. The same chooser can restore
+the factory launcher later. No second launcher icon, separate app or permission is added.
+
+A genuine Home intent returns to the clock and consumes its navigation request once,
+without ending the current USB session. A later stale Settings frame cannot override
+it. Explicit Home presses cancel/suppress the current projection handoff; a fresh
+USB startup intent or explicit Connect/Retry rearms it. That Home choice survives
+recreation. An initial default-Home launch displays the clock without permanently
+blocking automatic opening of an already-plugged phone. Existing unlock gating,
+USB defaults/consent, saved pending requests and car-tile Settings priority remain.
+
+**Open Linkswell home** in Settings, or Back on the clock, opens the exact factory
+launcher component directly, avoiding a generic Home intent that would reopen our
+clock when it is the default. The factory APK contains several launcher activities;
+its actual Home component is used, keeping its app list, radio and vehicle controls
+reachable. Missing/denied factory launch falls back to Home/default-app/Android
+settings, with no recursive Home launch. Default status is checked off Main only
+while Settings is resumed and refreshed after returning from the chooser.
+
+Default Home controls Android's Home route. This specific firmware also explicitly
+starts its factory launcher during EventCenter initialization, and waits for that
+process's readiness before completing vehicle setup. The readiness flag is latched,
+not cleared when the factory screen goes to the background. A brief factory screen
+can therefore still appear at cold boot or EventCenter restart; selecting our app
+cannot guarantee that every OEM boot frame disappears. Keep the factory launcher
+enabled. The separate saved-source Radio restore and 1.3.8's automatic source selection
+remain as documented below. Actual cold boot, Home persistence and vehicle controls
+need testing on the Linkswell.
 
 Version 1.3.8 automatically checks Linkswell's music source after CarPlay is
 visible, connected and confirmed to be playing with audio focus. It is enabled
@@ -520,3 +554,27 @@ handoff could not be sent by this app. The underlying CarPlay runtime was unaffe
   are uninterruptible; binding is bounded. Source 0 persistence may prevent Radio-first,
   but buttons/Radio/camera, ignition/replug and timing still need truck verification.
   Prior APKs/mappings retained; no tag or release published.
+
+
+## Version 1.3.9 validation — 2026-12-15
+
+- Existing HomeActivity is now a separately filtered MAIN/HOME/DEFAULT candidate,
+  with narrow Home-intent visibility, no added permission, icon or Activity. Android
+  owns the one-time default choice; no preferred-app or factory-disable writes.
+- All four suites passed: 4,341 passed, 2 existing skips, no failures
+  (4,343 total; app 287/core 241/shared 1985/common 1830). Fifty added platform cases
+  cover manifest/permissions, real PM resolution and bounded settings fallback, exact
+  factory component/no Home recursion, initial-vs-explicit Home, retained USB/lock
+  state, latest-intent/stale-frame races, consumed navigation, Settings recreation,
+  live-session preservation and queued-picker cancellation.
+- Debug, R8 and app lint passed (49 warnings/no errors).
+  Resource collisions 14 reviewed/0 unreviewed. 42 UI renders cover Settings/log and
+  selected/other/unavailable Home states at three sizes/two themes; four inspected.
+  Earlier vendor-library lint findings remain recorded separately, not suppressed.
+- Verified 1.3.9/10309, same V2 signer and 16 KiB alignment, unchanged permissions/SDKs/
+  ABIs/main launcher component, 15 native binaries and 59 non-generated assets. New
+  HOME filter verified in the final APK; two dex profiles regenerated. APK: 4,367,575
+  bytes; SHA-256 `bd2588003e3ed740c832428d339e1c6de671899a378ffafad51ec949de40bc01`. Prior artifacts/mappings retained.
+- Actual OEM cold boot/Home persistence/warm wake and truck USB/calls/camera/replug
+  remain unverified. Factory startup/readiness and Radio-source restoration can
+  still affect the initial screen; the factory launcher remains enabled. No tag/release.

@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="carlink_f150_home_title">Clock as your Home screen</string>
+    <string name="carlink_f150_home_body">Choose F-150 CarPlay as Android’s Home app to return to the clock with the Home button. Linkswell may briefly show its factory screen while starting.</string>
+    <string name="carlink_f150_home_selected">F-150 CarPlay is your Home app.</string>
+    <string name="carlink_f150_home_choose_hint">In Android’s Home app list, choose F-150 CarPlay. Choose Always if Android asks.</string>
+    <string name="carlink_f150_home_status_unavailable">The current Home app could not be checked. You can still open Home settings.</string>
+    <string name="carlink_f150_home_choose">Choose Home app</string>
+    <string name="carlink_f150_linkswell_home">Open Linkswell home</string>
+    <string name="carlink_f150_home_settings_unavailable">Android Home settings are unavailable. Open Android Settings to change the default Home app.</string>
     <string name="carlink_f150_settings">Settings</string>
     <string name="carlink_f150_ready_body">Connect your iPhone to the Linkswell USB data port. CarPlay opens automatically.</string>
     <string name="carlink_f150_access_title">Allow microphone access</string>
