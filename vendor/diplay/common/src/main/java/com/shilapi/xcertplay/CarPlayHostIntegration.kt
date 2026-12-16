@@ -6,6 +6,7 @@ import android.content.Intent
 import android.view.View
 import com.shilapi.xcertplay.network.WirelessStartupFailure
 import com.shilapi.xcertplay.orchestration.CarPlayStatus
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * CarLink: lets an APK that embeds this engine replace DiPlay's own screens. The projection
@@ -97,6 +98,25 @@ object CarPlayHostIntegration {
     /** Null when CarPlay authentication is ready; otherwise why it is not (DiPlay's setup check). */
     fun authenticationError(context: Context): Throwable? =
         runCatching { DiPlayBootstrap.ensure(context, AirPlayPersistence.loadMfiTarget(context)) }.exceptionOrNull()
+
+    /** CarLink: read the bounded, redacted saved Java crash without opening engine diagnostics. Call on a worker. */
+    fun lastCrashReport(context: Context): String = CrashRecord.report(context)
+
+    /**
+     * CarLink: existing bounded, redacted wheel/media-key events from this app process only.
+     * Reads memory without probing or enabling any input service. A queued key is not an iPhone acknowledgement.
+     */
+    fun mediaKeyReport(): List<String> = WheelKeyLog.report(WheelKeyService.connected())
+
+    /** CarLink: observe music ownership for an explicit OEM source request; this never changes focus or keys. */
+    fun musicSourceToken(): Any? = CarPlayMediaKeys.musicSourceToken()
+
+    /** Existing playing/focused session identity, emitted on Main without polling or focus changes. */
+    fun musicSourceChanges(): StateFlow<Any?> = CarPlayMediaKeys.musicSourceChanges()
+
+    fun isCurrentMusicSource(token: Any): Boolean = CarPlayMediaKeys.musicSourceToken() === token
+
+    fun isCallActive(context: Context): Boolean = inCall(context)
 
     // ---------------------------------------------------------------- CarLink: session lifecycle
 
